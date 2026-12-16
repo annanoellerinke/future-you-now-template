@@ -8,6 +8,7 @@ import { VisionView } from "./vision-view";
 import { SettingsView } from "./setup-views";
 import { Onboarding } from "./onboarding";
 import { GuestPlanChoice } from "./guest-plan-choice";
+import { CalendarAccount } from "./account-access";
 import type { View } from "./planner-ui";
 
 const allowedViews: View[] = [
@@ -134,12 +135,15 @@ export default function PlannerApp() {
         <button className="brand text-button" onClick={() => navigate("month")}>
           Future You Now
         </button>
-        <button
-          className="text-button setup-link"
-          onClick={() => navigate("settings")}
-        >
-          Setup
-        </button>
+        <div className="app-header-actions">
+          <CalendarAccount planner={planner} />
+          <button
+            className="text-button setup-link"
+            onClick={() => navigate("settings")}
+          >
+            Setup
+          </button>
+        </div>
       </header> : null}
       <div id="planner-content" tabIndex={-1}>
         {planner.guestPlanChoice ? (

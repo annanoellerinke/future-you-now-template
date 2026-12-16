@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { Occurrence } from "@/lib/types";
 import { matchesNotionTracker } from "@/lib/notion-tracker";
+import { SignInButton } from "./account-access";
 import {
   addDays,
   changeMonth,
@@ -229,6 +230,8 @@ export function DayView({
   const fullDate = parseDate(date);
   const done = rows.filter((r) => r.status === "done").length;
   const small = rows.filter((r) => r.status === "small").length;
+  const emptyBrowserCalendar = !planner.user && planner.cloudConfigured &&
+    !state.habits.length && !Object.keys(state.occurrences).length;
   const groups = (
     [
       ["daily", "Daily habits"],
@@ -280,21 +283,33 @@ export function DayView({
       <div className="daily-content">
         <div className="daily-writing">
           <p className="day-progress" aria-live="polite">
-            {rows.length ? `${done} of ${rows.length} scheduled habits complete` : weekly.length ? "Choose the days that work this week." : "No habits scheduled for this date."}
+            {rows.length ? `${done} of ${rows.length} scheduled habits complete` : weekly.length ? "Choose the days that work this week." : emptyBrowserCalendar ? "You’re viewing your browser-only calendar." : "No habits scheduled for this date."}
             {small
               ? ` · ${small} smaller ${small === 1 ? "version" : "versions"}`
               : ""}
           </p>
           {!rows.length && !weekly.length ? (
             <Empty>
-              <p>A little room in your day.</p>
-              <p>No habits are scheduled for this date.</p>
+              {emptyBrowserCalendar ? <>
+                <p>Looking for your saved habits?</p>
+                <p>Sign in with the same account to open your cloud calendar, including its habits, photos, and progress.</p>
+                <div className="empty-calendar-actions">
+                  <SignInButton planner={planner} label="Sign in with GitHub" />
+                  <button className="text-button" onClick={() => onView("goals")}>
+                    Add habits to this browser
+                  </button>
+                </div>
+                <p className="browser-calendar-note">You can also track here without an account.</p>
+              </> : <>
+                <p>A little room in your day.</p>
+                <p>No habits are scheduled for this date.</p>
               <button
                 className="outline-button"
                 onClick={() => onView("goals")}
               >
                 Choose your habits
               </button>
+              </>}
             </Empty>
           ) : (
             groups
