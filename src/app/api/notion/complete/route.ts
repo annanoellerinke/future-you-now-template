@@ -7,11 +7,11 @@ import {
   json,
   readJson,
 } from "../../../../lib/server/http";
-import { completeNotion } from "../../../../lib/server/notion";
+import { completeNotion, notionOccurrenceIdentitySchema } from "../../../../lib/server/notion";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
-const bodySchema = z.object({
+const bodySchema = notionOccurrenceIdentitySchema.extend({
   trackerUrl: z.string().min(1).max(2048),
   pageId: z.string().min(1).max(80),
   done: z.boolean(),
@@ -25,8 +25,10 @@ export async function POST(request: Request) {
       throw new ApiError(
         400,
         "invalid_request",
-        "Add your Notion tracker link, then choose a linked habit and its completion state.",
+        "Choose an imported habit with its tracker link, date, source, and completion state.",
       );
-    return json(await completeNotion(userId, body.data.pageId, body.data.done, body.data.trackerUrl));
+    return json(await completeNotion(userId, body.data.pageId, body.data.done, body.data.trackerUrl, {
+      date: body.data.date, dataSourceId: body.data.dataSourceId,
+    }));
   });
 }
