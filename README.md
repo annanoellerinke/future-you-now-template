@@ -37,7 +37,7 @@ These commands describe the checks to run; this README does not certify that a l
 
 Use the [copy-and-paste setup prompt](docs/SETUP-PROMPT.md) in Codex or Claude Code to create an independent copy of the existing app. It preserves the implemented design and both onboarding paths, guides free account setup one step at a time, and starts with an empty personal plan. It does not ask the assistant to rebuild the calendar from scratch.
 
-The [template repository](https://github.com/annanoellerinke/future-you-now-template) contains the reusable source. The setup prompt targets release `v1.0.0`; verify that release before copying. The downloadable prompt is kept identical at `public/setup-guide.md`.
+The [template repository](https://github.com/annanoellerinke/future-you-now-template) contains the reusable source. The setup prompt targets release `v1.0.1`; verify that release before copying. The downloadable prompt is kept identical at `public/setup-guide.md`.
 
 Each independent copy needs its own repository, Vercel project and URL. If cloud saving is chosen, it also needs its owner's Supabase project, authentication configuration and credentials. Never copy the template creator's production environment, provider tokens, planner data or photos. People using an existing hosted calendar can instead use their own signed-in plan without deploying a copy.
 
