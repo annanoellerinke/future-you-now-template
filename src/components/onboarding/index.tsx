@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useOnboarding } from "@/lib/use-onboarding";
 import { validateDraftStep } from "@/lib/onboarding";
 import type { Planner } from "../planner-ui";
+import { SignInButton } from "../account-access";
 import { AssetsStep, PathStep, WelcomeStep } from "./intake";
 import { DayStep, GoalsStep, HabitsStep, ReviewStep } from "./planning";
 import { PhotosStep } from "./personalize";
@@ -141,6 +142,12 @@ export function Onboarding({
         </div>
         <p className="ob-step">Step {stepNumber[draft.step]} of 6</p>
       </header>
+      {!planner.user && planner.cloudConfigured ? (
+        <aside className="returning-calendar" aria-label="Open an existing calendar">
+          <p><strong>Already have a calendar?</strong> Sign in with the same account to open your saved habits and photos.</p>
+          <SignInButton planner={planner} label="Sign in with GitHub" disabled={!!flow.busy} />
+        </aside>
+      ) : null}
       <div className={`ob-page ob-step-${draft.step}`} ref={page}>
         {draft.step === "welcome" ? (
           <WelcomeStep flow={flow} />
