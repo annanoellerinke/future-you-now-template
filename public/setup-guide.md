@@ -7,7 +7,7 @@ Copy the prompt below into Codex or Claude Code. It uses the existing calendar a
 Help me create my own independent Future You Now calendar from this existing template:
 
 - Template repository: https://github.com/annanoellerinke/future-you-now-template
-- Reviewed release or commit: `v1.0.0`
+- Reviewed release or commit: `v1.0.1`
 
 Verify that the repository and release are available before proceeding. If they are unavailable, stop setup and explain what is missing; do not guess another source or recreate the app from this description. Read the repository's README, AGENTS.md and docs/SETUP.md before setup. Use the specified release and report what you copied.
 
@@ -27,7 +27,7 @@ For each step, explain why it is needed, the free option, the next action and ho
 
 For cloud saving, run the supplied migrations with owner-only access and a private photo bucket. Generate my own configuration and credentials. Verify that different accounts cannot read or change each other's plans or photos. An empty account must explicitly choose whether to bring an existing browser plan or start fresh. Explain that guest data belongs to that browser profile, so people sharing a browser are not automatically separate users. Hosting administrators retain administrative access.
 
-Notion stays off unless I supply a valid tracker URL and explicitly authorize it. Sync only tasks imported from that tracker; removing its link must pause syncing. For my independent copy, configure my own provider app only if I want this connection. Pinterest is also optional: a board link alone does not enable live updates, and approval may be required. Keep direct photo uploads available.
+Notion stays off unless I supply a valid tracker URL and explicitly authorize it. If I supply a link, make onboarding guide me through sign-in, authorization, a dated-task preview, and explicit import confirmation (or an explicit choice to skip). Clearly report unavailable connections and skipped rows; a saved link is not a successful import. Sync only tasks imported from that tracker; removing its link must pause syncing. For my independent copy, configure my own provider app only if I want this connection. Pinterest is also optional: a board link alone does not enable live updates, and approval may be required. Keep direct photo uploads available.
 
 Run type checking, tests and a production build. Show my local copy before deploying. Verify empty onboarding, saved progress, date handling and any configured cloud isolation. Do not publish personal files in the web bundle. Report optional integrations as unverified until tested with authorized accounts. After I approve deployment, deploy to my own Vercel project, verify the actual URL, and show me how to export a backup.
 
