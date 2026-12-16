@@ -125,6 +125,7 @@ test('existing intentions, profile history and nonempty references survive a new
   s.notes['2026-01-02']='A note to keep';
   const original=structuredClone(s);
   d.references={notion:'https://www.notion.so/New-11111111222243338444555555555555',pinterest:''};
+  d.notionImportSkipped=true;
   applyOnboardingDraft(s,d); d.intention='Another draft intention'; applyOnboardingDraft(s,d);
   assert.equal(s.intentions['2027-01'],original.intentions['2027-01']);
   assert.equal(s.profile.startDate,original.profile.startDate);
@@ -138,6 +139,7 @@ test('existing intentions, profile history and nonempty references survive a new
 test('retry can correct its own initial month and day without leaving its former intention', () => {
   const d=draft(); const s=emptyState(); applyOnboardingDraft(s,d);
   d.month='2027-02'; d.startDate='2027-02-01'; d.day='A revised ordinary day'; d.references.notion='https://www.notion.so/New-11111111222243338444555555555555';
+  d.notionImportSkipped=true;
   applyOnboardingDraft(s,d);
   assert.equal(s.profile.firstMonth,'2027-02'); assert.equal(s.profile.startDate,'2027-02-01');
   assert.equal(s.profile.idealDay,d.day); assert.equal(s.intentions['2027-01'],undefined);
