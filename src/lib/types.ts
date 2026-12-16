@@ -80,6 +80,8 @@ export interface OnboardingBatch {
   habitIds: string[];
   photoIds: string[];
   milestoneIds: string[];
+  /** Imported tasks created by this batch; an old retry cannot restore deletions. */
+  notionOccurrenceIds?: string[];
   /** Fingerprints avoid copying original image bytes into bookkeeping. */
   photoSources: Record<string, string>;
   lastApplied?: {

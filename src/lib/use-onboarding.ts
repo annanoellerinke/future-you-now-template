@@ -8,6 +8,8 @@ import { localDate, uid } from './domain';
 import { extractPlanningFile, parsePlanningText } from './planning-import';
 import type { Photo } from './types';
 import { notionTrackerId } from './notion-tracker';
+import { stageNotionImport } from './onboarding-notion';
+import type { NotionPreview } from './notion-import';
 
 type Planner = ReturnType<typeof usePlanner>;
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.';
@@ -20,6 +22,9 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
   const [busy, setBusy] = useState('');
   const [saveStatus, setSaveStatus] = useState('Opening your draft…');
   const [providers, setProviders] = useState({ notion: false, pinterest: false });
+  const [notionPreview, setNotionPreview] = useState<NotionPreview | null>(null);
+  const notionRequest = useRef<AbortController | null>(null);
+  const notionVersion = useRef(0);
   const key = planner.user ? `user:${planner.user.id}` : 'guest';
   const context = useRef(0);
   const storageKey = useRef(key);
@@ -59,6 +64,13 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
       setError('This draft is full. Keep up to 100 goals, 2,000 habits, 150 photos, and 200 documents. Remove something before adding more.');
       return;
     }
+    if (notionTrackerId(next.references.notion) !== notionTrackerId(current.current.references.notion)) {
+      notionVersion.current++;
+      notionRequest.current?.abort();
+      setNotionPreview(null);
+      delete next.notionImport;
+      delete next.notionImportSkipped;
+    }
     current.current = next;
     setDraftState(next);
     void enqueue(next);
@@ -66,6 +78,7 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
   useEffect(() => {
     const token = ++context.current;
     readyRef.current = false; setReady(false); setBusy(''); setError('');
+    notionVersion.current++; notionRequest.current?.abort(); setNotionPreview(null);
     void (async () => {
       try {
         await queue.current.catch(() => {});
@@ -94,7 +107,7 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
         if (token === context.current) { setError(message(e)); setSaveStatus('Draft storage unavailable'); }
       }
     })();
-    return () => { context.current++; readyRef.current = false; };
+    return () => { context.current++; readyRef.current = false; notionVersion.current++; notionRequest.current?.abort(); };
   }, [key]);
   useEffect(() => {
     const controller = new AbortController();
@@ -130,6 +143,62 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
       sessionStorage.setItem('fyn-onboarding-return', 'setup');
     });
   }, [enqueue, key, planner, run]);
+  const connectNotion = useCallback(async () => {
+    await run('Opening Notion', async () => {
+      const trackerUrl = current.current.references.notion.trim();
+      const trackerId = notionTrackerId(trackerUrl);
+      if (!trackerId) throw new Error('Add a valid Notion tracker link first.');
+      if (!providers.notion) throw new Error('Notion is not configured for this calendar yet. You can upload a tracker export or paste a list meanwhile.');
+      if (!planner.user) throw new Error('Sign in to connect your private Notion tracker.');
+      const token = context.current;
+      const version = notionVersion.current;
+      const isCurrent = () => readyRef.current && context.current === token && notionVersion.current === version && planner.accountKey() === key && notionTrackerId(current.current.references.notion) === trackerId;
+      await enqueue(current.current);
+      if (!isCurrent()) throw new Error('Your tracker or account changed. Reopen this step before connecting.');
+      sessionStorage.setItem('fyn-onboarding-return', 'setup');
+      const opened = await planner.connect('notion', trackerUrl, isCurrent);
+      if (!opened && isCurrent()) {
+        sessionStorage.removeItem('fyn-onboarding-return');
+        throw new Error('Notion could not open. Check the connection message and try again; your draft is saved.');
+      }
+    });
+  }, [enqueue, key, planner, providers.notion, run]);
+  const previewNotion = useCallback(async () => {
+    const trackerUrl = current.current.references.notion.trim();
+    const trackerId = notionTrackerId(trackerUrl);
+    const token = context.current;
+    const version = ++notionVersion.current;
+    notionRequest.current?.abort();
+    const controller = new AbortController();
+    notionRequest.current = controller;
+    setNotionPreview(null);
+    await run('Reading your Notion tracker', async () => {
+      if (!trackerId) throw new Error('Add a valid Notion tracker link first.');
+      const isCurrent = () => readyRef.current && context.current === token && notionVersion.current === version && planner.accountKey() === key && notionTrackerId(current.current.references.notion) === trackerId;
+      try {
+        const preview = await planner.readNotionTracker(trackerUrl, isCurrent, controller.signal);
+        if (!isCurrent()) return;
+        // Validate dates and provenance before showing any selectable rows.
+        stageNotionImport(trackerUrl, preview.occurrences, preview.warnings);
+        setNotionPreview(preview);
+      } catch (e) { if (isCurrent()) throw e; }
+    });
+  }, [key, planner, run]);
+  const confirmNotionImport = useCallback((selectedIds: string[]) => {
+    if (!notionPreview || !readyRef.current || planner.accountKey() !== key ||
+      notionTrackerId(notionPreview.trackerUrl) !== notionTrackerId(current.current.references.notion)) {
+      setError('Your tracker changed. Read it again before adding these tasks.'); return;
+    }
+    if (!selectedIds.length) { setError('Choose at least one task to add, or continue without importing.'); return; }
+    try {
+      const staged = stageNotionImport(notionPreview.trackerUrl, notionPreview.occurrences, notionPreview.warnings, current.current.notionImport);
+      const selected = new Set(selectedIds);
+      staged.occurrences.forEach(row => { row.enabled = selected.has(row.id); });
+      if (!staged.occurrences.some(row => row.enabled)) throw new Error('Choose tasks from the current preview.');
+      setDraft(d => { d.notionImport = staged; d.notionImportSkipped = false; if (planner.user) d.saving = 'cloud'; });
+      setNotionPreview(null); setError('');
+    } catch (e) { setError(message(e)); }
+  }, [key, notionPreview, planner, setDraft]);
   const importText = useCallback((text: string, name = 'Pasted notes', reprocess = false) => {
     if (!text.trim()) { setError('Paste the notes you want to bring into your plan.'); return; }
     if (text.length > 500_000) { setError('Use up to 500,000 characters at a time.'); return; }
@@ -237,7 +306,8 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
       }
       if (planner.conflict) throw new Error('Your account has conflicting changes. Resolve those in Setup before adding this plan.');
       check();
-      const success = planner.update(state => applyOnboardingDraft(state, value), true, key);
+      // Importing (or undoing an import) must never queue a Notion checkbox write.
+      const success = planner.update(state => applyOnboardingDraft(state, value), false, key);
       if (!success) throw new Error('The plan could not be saved. Check its details and try again.');
       await planner.flush(value.saving === 'cloud', key);
       check();
@@ -250,7 +320,7 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
       onFinish(value.month);
     }); } finally { finishing.current = false; }
   }, [enqueue, key, onFinish, planner, run]);
-  return { draft, setDraft, ready, saveStatus, error, setError, busy, saveLater, prepareConnection, finish, signIn, addPhotos, importFiles, importText, providers,
+  return { draft, setDraft, ready, saveStatus, error, setError, busy, saveLater, prepareConnection, finish, signIn, addPhotos, importFiles, importText, providers, notionPreview, connectNotion, previewNotion, confirmNotionImport,
     isCurrentNotionLink: (value: string) => readyRef.current && !!notionTrackerId(value) && notionTrackerId(current.current.references.notion) === notionTrackerId(value),
     existingPlan: planner.state.profile.onboarded,
   };

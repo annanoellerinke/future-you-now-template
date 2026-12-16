@@ -14,6 +14,7 @@ import { matchesNotionTracker, notionTrackerId } from "./notion-tracker";
 import { needsGuestPlanChoice, prepareGuestPlanChoice, type GuestPlanChoice } from "./guest-plan";
 import { createOnboardingDraft } from "./onboarding";
 import { writeDraft } from "./onboarding-store";
+import { fetchNotionPreview } from "./notion-import";
 
 const message = (e: unknown) =>
   e instanceof Error ? e.message : "Something went wrong. Please try again.";
@@ -1025,8 +1026,10 @@ export function usePlanner() {
         );
         stillCurrent();
         window.location.assign(data.url);
+        return true;
       } catch (error) {
         if (connection === connectionVersion.current[provider]) report(error, ctx);
+        return false;
       } finally {
         notionRequests.current.delete(controller);
       }
@@ -1065,48 +1068,42 @@ export function usePlanner() {
     },
     [api, check, cloudContext, context, report],
   );
+  const readNotionTracker = useCallback(
+    async (trackerUrl: string, isLinkCurrent: () => boolean, signal?: AbortSignal) => {
+      const ctx = context();
+      const connection = connectionVersion.current.notion;
+      const controller = new AbortController();
+      const stillCurrent = () => {
+        check(ctx);
+        if (connection !== connectionVersion.current.notion || !isLinkCurrent()) throw new StaleOperation();
+      };
+      if (!notionTrackerId(trackerUrl)) throw new Error("Add your Notion tracker link before importing.");
+      if (!connections.notion) throw new Error("Connect Notion before reading this tracker.");
+      stillCurrent();
+      notionRequests.current.add(controller);
+      const abort = () => controller.abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) controller.abort();
+      try {
+        const cloud = await cloudContext(ctx);
+        stillCurrent();
+        return await fetchNotionPreview(trackerUrl, body => api("/api/notion/import", {
+          method: "POST", signal: controller.signal, body: JSON.stringify(body),
+        }, cloud), stillCurrent);
+      } finally { signal?.removeEventListener("abort", abort); notionRequests.current.delete(controller); }
+    }, [api, check, cloudContext, connections.notion, context],
+  );
   const importNotion = useCallback(
     async () => {
       const ctx = context();
       const connection = connectionVersion.current.notion;
       const trackerUrl = current.current.profile.referenceLinks?.notion;
       const trackerId = notionTrackerId(trackerUrl);
-      const controller = new AbortController();
       try {
         if (!trackerId || !trackerUrl) throw new Error("Add your Notion tracker link before importing.");
-        if (!connections.notion) throw new Error("Connect Notion before importing this tracker.");
-        const cloud = await cloudContext(ctx);
-        notionRequests.current.add(controller);
-        let cursor: string | undefined;
-        const all: Array<{
-          id: string;
-          title: string;
-          date: string;
-          done: boolean;
-          frequency: "daily" | "weekly" | "monthly";
-          pageId: string;
-          dataSourceId: string;
-          goal?: string;
-        }> = [];
-        const cursors = new Set<string>();
-        do {
-          check(ctx);
-          if (connection !== connectionVersion.current.notion)
-            throw new StaleOperation();
-          const result = await api(
-            "/api/notion/import",
-            { method: "POST", signal: controller.signal, body: JSON.stringify({ dataSourceId: trackerUrl, trackerUrl, cursor }) },
-            cloud,
-          );
-          check(ctx);
-          if (connection !== connectionVersion.current.notion)
-            throw new StaleOperation();
-          all.push(...result.occurrences);
-          cursor = result.nextCursor;
-          if (cursor && cursors.has(cursor))
-            throw new Error("Notion repeated a page. Please retry the import.");
-          if (cursor) cursors.add(cursor);
-        } while (cursor);
+        const result = await readNotionTracker(trackerUrl, () => notionTrackerId(current.current.profile.referenceLinks?.notion) === trackerId);
+        const all = result.occurrences;
+        check(ctx);
         const imported = update((d) => {
           for (const o of all) {
             const prior = d.occurrences[o.id];
@@ -1140,15 +1137,13 @@ export function usePlanner() {
         }, false);
         if (!imported) return;
         setNotice(
-          `Imported ${all.length} dated habits from Notion. Existing unsynced changes were kept.`,
+          `Imported ${all.length} dated habits from Notion. Existing unsynced changes were kept.${result.warnings.length ? " " + result.warnings.join(" ") : ""}`,
         );
       } catch (error) {
         if (connection === connectionVersion.current.notion) report(error, ctx);
-      } finally {
-        notionRequests.current.delete(controller);
       }
     },
-    [api, check, cloudContext, connections.notion, context, report, update],
+    [check, context, readNotionTracker, report, update],
   );
   const syncNotion = useCallback(
     async (retryErrors = true) => {
@@ -1189,6 +1184,8 @@ export function usePlanner() {
                 signal: controller.signal,
                 body: JSON.stringify({
                   pageId: o.notionPageId,
+                  date: o.date,
+                  dataSourceId: o.notionDataSourceId,
                   done: o.status === "done",
                   trackerUrl,
                 }),
@@ -1358,6 +1355,7 @@ export function usePlanner() {
     notionTrackerLink: notionTrackerId(state.profile.referenceLinks?.notion) ? state.profile.referenceLinks!.notion!.trim() : null,
     setNotionTrackerLink,
     importNotion,
+    readNotionTracker,
     syncNotion,
     loadPinterest,
     pinterestPins,

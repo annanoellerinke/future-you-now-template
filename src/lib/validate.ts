@@ -52,6 +52,7 @@ const schema = z.object({
     habitIds: z.array(id).max(2000),
     photoIds: z.array(id).max(150),
     milestoneIds: z.array(id).max(1000),
+    notionOccurrenceIds: z.array(id).max(20_000).optional(),
     photoSources: z.record(id, z.string().max(40)),
     lastApplied: z.object({
       goals: z.record(id, z.string().max(40)),

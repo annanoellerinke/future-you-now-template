@@ -1,6 +1,7 @@
 import type { Goal, Habit, Photo, PlannerState } from './types.ts';
 import { localDate, parseDate, uid } from './domain.ts';
 import { notionTrackerId } from './notion-tracker.ts';
+import { isDraftNotionImport, prepareNotionDraftMerge, selectedNotionOccurrences, type DraftNotionImport } from './onboarding-notion.ts';
 
 export type OnboardingStep = 'welcome' | 'path' | 'assets' | 'day' | 'goals' | 'habits' | 'review' | 'photos' | 'month' | 'save';
 export type Palette = { accent: string; red: string; ink: string; paper: string };
@@ -22,6 +23,10 @@ export interface OnboardingDraft {
   documents: Array<{ id: string; name: string; text: string }>;
   warnings: string[];
   references: { notion: string; pinterest: string };
+  /** Read-only Notion results stay in the draft until the user confirms the plan. */
+  notionImport?: DraftNotionImport;
+  /** Explicit acknowledgement that a supplied link has not imported its tasks. */
+  notionImportSkipped?: boolean;
   photoCount: 2 | 3 | 4;
   palette: Palette;
   month: string;
@@ -74,7 +79,7 @@ export function validateDraftStep(d: OnboardingDraft, step: OnboardingStep): str
   const errors: string[] = [];
   if (step === 'day' && !d.day.trim()) errors.push('Describe a little of your ordinary day to continue. A few sentences are enough.');
   if (step === 'goals' || step === 'review' || step === 'save') {
-    if (!d.goals.some(g => g.title.trim())) errors.push('Add at least one goal to begin.');
+    if (!d.goals.some(g => g.title.trim()) && !selectedNotionOccurrences(d).length) errors.push('Add at least one goal to begin.');
     if (d.goals.filter(g => g.title.trim()).length > 100) errors.push('Keep up to 100 goals in this plan.');
   }
   if (['habits', 'review', 'save'].includes(step)) {
@@ -93,6 +98,9 @@ export function validateDraftStep(d: OnboardingDraft, step: OnboardingStep): str
     if (!safeReference(d.references.notion, 'notion')) errors.push('Use the copied https Notion tracker link, including its page or database ID.');
     if (!safeReference(d.references.pinterest, 'pinterest')) errors.push('Use an https Pinterest or pin.it link.');
   }
+  if ((step === 'assets' || step === 'save') && notionTrackerId(d.references.notion) &&
+    !selectedNotionOccurrences(d).length && !d.notionImportSkipped)
+    errors.push('Import your Notion tracker, or choose to continue without importing it.');
   if (step === 'photos' || step === 'save') errors.push(...paletteErrors(d.palette));
   if (step === 'month' || step === 'save') {
     if (!isDate(d.startDate)) errors.push('Choose a real start date.');
@@ -115,6 +123,8 @@ export function applyOnboardingDraft(state: PlannerState, d: OnboardingDraft): v
   if (errors.length) throw new Error(errors[0]);
   const previous = state.onboardingBatches && Object.hasOwn(state.onboardingBatches, d.id)
     ? state.onboardingBatches[d.id] : undefined;
+  if (previous?.notionOccurrenceIds?.some(id => !Object.hasOwn(state.occurrences, id)))
+    throw new Error('An imported Notion task was deleted after this draft was applied. This older draft cannot restore it. Start a new import if you want to add it again.');
   const ownedGoals = new Set(previous?.goalIds || []);
   const ownedHabits = new Set(previous?.habitIds || []);
   const ownedPhotos = new Set(previous?.photoIds || []);
@@ -182,9 +192,14 @@ export function applyOnboardingDraft(state: PlannerState, d: OnboardingDraft): v
     }
     return `${source.length}:${(a >>> 0).toString(16)}:${(b >>> 0).toString(16)}`;
   }
-  const wantedGoals = d.goals.filter(g => g.title.trim()).map(g => ({
+  const notionMerge = prepareNotionDraftMerge(state, d, d.goals.filter(g => g.title.trim()).map(g => ({
     ...g, title: g.title.trim(), why: g.why || d.day,
-  }));
+  })));
+  const wantedGoals = notionMerge.goals;
+  const notionOccurrenceIds = [...new Set([
+    ...(previous?.notionOccurrenceIds || []),
+    ...Object.keys(notionMerge.occurrences).filter(id => !Object.hasOwn(state.occurrences, id)),
+  ])];
   const wantedHabits: Habit[] = d.habits.filter(h => h.enabled && h.title.trim()).map(({ enabled: _enabled, ...h }) => ({
     ...h, title: h.title.trim(), frequency: h.frequency as Habit['frequency'], startDate: d.startDate,
     monthDay: h.frequency !== 'monthly' && (!Number.isInteger(h.monthDay) || h.monthDay < 1 || h.monthDay > 31) ? 1 : h.monthDay,
@@ -210,7 +225,7 @@ export function applyOnboardingDraft(state: PlannerState, d: OnboardingDraft): v
   const photos = reconcile('photos', state.photos, wantedPhotos, ownedPhotos, protectedPhotos);
   const milestones = reconcile('milestones', state.milestones, wantedMilestones, ownedMilestones,
     new Set(state.milestones.filter(m => m.done).map(m => m.id)));
-  if (goals.records.length > 100 || habits.records.length > 2000 || photos.records.length > 150 || milestones.records.length > 1000)
+  if (goals.records.length > 100 || habits.records.length > 2000 || photos.records.length > 150 || milestones.records.length > 1000 || notionOccurrenceIds.length > 20_000)
     throw new Error('This draft would exceed your calendar’s item limit. Remove some draft items before trying again.');
   const intentions = { ...state.intentions };
   if (previous?.intention && intentions[previous.intention.month] === previous.intention.value)
@@ -236,6 +251,12 @@ export function applyOnboardingDraft(state: PlannerState, d: OnboardingDraft): v
       if (value) seeded[provider] = value;
     }
   }
+  // Confirming imported tasks is an explicit choice of tracker. Older rows keep
+  // their prior binding, so changing this link cannot send them to the new one.
+  if (selectedNotionOccurrences(d).length) {
+    profile.referenceLinks.notion = d.references.notion.trim();
+    seeded.notion = profile.referenceLinks.notion;
+  }
   profile.onboarded = true;
   profile.photoCount = d.photoCount;
   profile.palette = { ...d.palette };
@@ -248,12 +269,14 @@ export function applyOnboardingDraft(state: PlannerState, d: OnboardingDraft): v
   // Commit after every check, so a rejected retry leaves the supplied state intact.
   state.goals = goals.records;
   state.habits = habits.records;
+  state.occurrences = notionMerge.occurrences;
   state.photos = photos.records;
   state.milestones = milestones.records;
   state.intentions = intentions;
   state.profile = profile;
   state.onboardingBatches = { ...state.onboardingBatches, [d.id]: {
     goalIds: goals.ids, habitIds: habits.ids, photoIds: photos.ids, milestoneIds: milestones.ids,
+    ...(notionOccurrenceIds.length ? { notionOccurrenceIds } : {}),
     photoSources: Object.fromEntries(photos.ids.map(id => [id, photoSources[id]])),
     lastApplied: {
       goals: fingerprints('goals', goals.records, goals.ids),
@@ -301,6 +324,8 @@ export function isOnboardingDraft(value: unknown): value is OnboardingDraft {
       Array.isArray(d.documents) && d.documents.length <= 200 && d.documents.every(doc => record(doc) && identifier(doc.id) && text(doc.name, 1000) && text(doc.text, 500_000)) && unique(d.documents) &&
       Array.isArray(d.warnings) && d.warnings.length <= 2000 && d.warnings.every(w => text(w)) &&
       record(d.references) && text(d.references.notion, 2000) && text(d.references.pinterest, 2000) &&
+      optional(d.notionImport, isDraftNotionImport) &&
+      optional(d.notionImportSkipped, v => typeof v === 'boolean') &&
       !!palette && Object.keys(palette).length === 4 && ['accent', 'red', 'ink', 'paper'].every(key => text(palette[key], 7) && hex.test(palette[key] as string)) &&
       (d.photoCount === 2 || d.photoCount === 3 || d.photoCount === 4) && text(d.month, 7) && text(d.startDate, 10) && text(d.timezone, 100) &&
       text(d.intention) && record(d.milestone) && typeof d.milestone.enabled === 'boolean' && text(d.milestone.title) && text(d.milestone.goalId, 200) && text(d.milestone.targetDate, 10) &&
