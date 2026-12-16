@@ -70,6 +70,8 @@ export function usePlanner() {
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const [user, setUser] = useState<User | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const signingInRef = useRef(false);
   const userRef = useRef<User | null>(null);
   const [guestPlanChoice, setGuestPlanChoice] = useState(false);
   const guestPlanCandidate = useRef<{ context: Context; state: PlannerState } | null>(null);
@@ -774,6 +776,9 @@ export function usePlanner() {
     setNotice("Last change undone.");
   }, [commit, context, isCurrent, localStatus, persist]);
   const signIn = useCallback(async () => {
+    if (signingInRef.current) return false;
+    signingInRef.current = true;
+    setSigningIn(true);
     const ctx = context();
     try {
       if (!supabase)
@@ -791,6 +796,9 @@ export function usePlanner() {
     } catch (error) {
       report(error, ctx);
       return false;
+    } finally {
+      signingInRef.current = false;
+      if (mounted.current) setSigningIn(false);
     }
   }, [check, context, report]);
   const signOut = useCallback(async () => {
@@ -1341,6 +1349,7 @@ export function usePlanner() {
     canUndo,
     cloudConfigured: !!supabase,
     user,
+    signingIn,
     signIn,
     signOut,
     sync,
