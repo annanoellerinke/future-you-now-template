@@ -209,6 +209,14 @@ function dateValue(property?: NotionProperty): string | undefined {
   return date;
 }
 
+export const notionOccurrenceIdentitySchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value =>
+    Number.isFinite(Date.parse(`${value}T00:00:00Z`)) &&
+    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value,
+  ),
+  dataSourceId: z.string().uuid(),
+});
+
 export function parseNotionOccurrence(
   raw: unknown,
   fields: NotionFieldMap,
@@ -317,6 +325,12 @@ export async function importNotion(
     );
   }
   const occurrences: ImportedOccurrence[] = [];
+  // Since Notion 2026-12-01, list queries return only the title by default.
+  // Request the exact resolved fields this importer reads on every page.
+  const query = new URLSearchParams();
+  for (const propertyId of new Set(Object.values(fields).filter(
+    (value): value is string => typeof value === "string",
+  ))) query.append("filter_properties", propertyId);
   let nextCursor = cursor;
   let hasMore = false;
   let skipped = 0;
@@ -324,7 +338,7 @@ export async function importNotion(
     const response = await connectedFetch(
       userId,
       "notion",
-      `/data_sources/${dataSourceId}/query`,
+      `/data_sources/${dataSourceId}/query?${query.toString()}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -397,9 +411,16 @@ export async function completeNotion(
   userId: string,
   inputPageId: string,
   done: boolean,
-  trackerUrl?: string,
+  trackerUrl: string | undefined,
+  expected: { date: string; dataSourceId: string },
 ) {
   const trackerId = requireNotionTrackerLink(trackerUrl);
+  const identity = notionOccurrenceIdentitySchema.safeParse(expected);
+  if (!identity.success) throw new ApiError(
+    400,
+    "invalid_occurrence_identity",
+    "This task needs its imported date and tracker source before it can sync. Import the tracker again.",
+  );
   const pageId = normalizeNotionId(inputPageId);
   const { data, error } = await adminDatabase()
     .from("notion_occurrence_links")
@@ -424,6 +445,16 @@ export async function completeNotion(
       "habit_not_imported",
       "Import this dated habit from your own Notion connection before syncing it.",
     );
+  // A preview may refresh this server mapping before the user confirms its new
+  // dates. An older local occurrence must not check off that refreshed row.
+  if (
+    identity.data.date !== link.data.occurrence_date ||
+    !sameId(identity.data.dataSourceId, link.data.data_source_id)
+  ) throw new ApiError(
+    409,
+    "habit_changed",
+    "This Notion task no longer matches the date or source in your calendar. Review the tracker before syncing.",
+  );
   const dataSourceId = sameId(trackerId, link.data.data_source_id)
     ? trackerId
     : (await loadDataSource(userId, trackerId)).id;

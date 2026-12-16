@@ -20,6 +20,7 @@ const sourceId = "22222222-2222-4222-8222-222222222222";
 const pageId = "33333333-3333-4333-8333-333333333333";
 const otherPageId = "44444444-4444-4444-8444-444444444444";
 const trackerUrl = `https://www.notion.so/${sourceId.replaceAll("-", "")}`;
+const expectedOccurrence = { date: "2027-01-08", dataSourceId: sourceId };
 const fields = {
   title: "title",
   date: "date-field",
@@ -268,6 +269,12 @@ test("Pinterest images allow only HTTPS Pinterest media and keep their source Pi
 function mockNotion(linkPresent = true, page = notionPage()) {
   const writes: unknown[] = [];
   const requests: string[] = [];
+  let importedLink = {
+    data_source_id: sourceId,
+    checkbox_property_id: "done-field",
+    date_property_id: "date-field",
+    occurrence_date: "2027-01-08",
+  };
   const cipher = encrypt(
     { accessToken: "test-notion-token" },
     `tokens:${userId}:notion`,
@@ -285,18 +292,18 @@ function mockNotion(linkPresent = true, page = notionPage()) {
       url.hostname === "database.example.com" &&
       url.pathname === "/rest/v1/notion_occurrence_links"
     ) {
-      if (init?.method === "POST" || init?.method === "DELETE") return new Response(null, {status: 204});
+      if (init?.method === "POST") {
+        const rows = JSON.parse(String(init.body));
+        importedLink = rows[0];
+        return new Response(null, {status: 204});
+      }
+      if (init?.method === "DELETE") return new Response(null, {status: 204});
       assert.equal(url.searchParams.get("user_id"), `eq.${userId}`);
       assert.equal(url.searchParams.get("page_id"), `eq.${pageId}`);
       return Response.json(
         linkPresent
           ? [
-              {
-                data_source_id: sourceId,
-                checkbox_property_id: "done-field",
-                date_property_id: "date-field",
-                occurrence_date: "2027-01-08",
-              },
+              importedLink,
             ]
           : [],
       );
@@ -312,8 +319,15 @@ function mockNotion(linkPresent = true, page = notionPage()) {
       ]);
     }
     if (url.hostname === "api.notion.com" && url.pathname.startsWith('/v1/data_sources/')) {
-      if (url.pathname.endsWith('/query')) return Response.json({results: [page], has_more: false});
-      return Response.json({id: url.pathname.split('/').at(-1), properties: notionPage().properties});
+      if (url.pathname.endsWith('/query')) {
+        // Match Notion 2026-12-01: omitted filter_properties returns title only.
+        const requested = url.searchParams.getAll('filter_properties');
+        const included = requested.length ? requested : ['title'];
+        const projected = Object.fromEntries(Object.entries(page.properties)
+          .filter(([name, property]) => included.includes(name) || included.includes(property.id)));
+        return Response.json({results: [{ ...page, properties: projected }], has_more: false});
+      }
+      return Response.json({id: url.pathname.split('/').at(-1), properties: page.properties});
     }
     if (url.hostname === "api.notion.com" && url.pathname === '/v1/oauth/revoke') return Response.json({});
     if (
@@ -334,7 +348,7 @@ function mockNotion(linkPresent = true, page = notionPage()) {
 
 test("completion and undo update only the exact imported checkbox property", async () => {
   let mocked = mockNotion();
-  assert.deepEqual(await completeNotion(userId, pageId, true, trackerUrl), {
+  assert.deepEqual(await completeNotion(userId, pageId, true, trackerUrl, expectedOccurrence), {
     pageId,
     done: true,
     synced: true,
@@ -343,7 +357,7 @@ test("completion and undo update only the exact imported checkbox property", asy
     { properties: { "done-field": { checkbox: true } } },
   ]);
   mocked = mockNotion(true, notionPage({ done: true }));
-  await completeNotion(userId, pageId, false, trackerUrl);
+  await completeNotion(userId, pageId, false, trackerUrl, expectedOccurrence);
   assert.deepEqual(mocked.writes, [
     { properties: { "done-field": { checkbox: false } } },
   ]);
@@ -352,7 +366,7 @@ test("completion and undo update only the exact imported checkbox property", asy
 test("an unimported page is rejected without making any Notion request", async () => {
   const mocked = mockNotion(false);
   await assert.rejects(
-    () => completeNotion(userId, pageId, true, trackerUrl),
+    () => completeNotion(userId, pageId, true, trackerUrl, expectedOccurrence),
     (error: unknown) =>
       error instanceof ApiError && error.code === "habit_not_imported",
   );
@@ -371,11 +385,48 @@ test("a moved or redated Notion row is never checked off by a stale app occurren
   ]) {
     const mocked = mockNotion(true, page);
     await assert.rejects(
-      () => completeNotion(userId, pageId, true, trackerUrl),
+      () => completeNotion(userId, pageId, true, trackerUrl, expectedOccurrence),
       (error: unknown) =>
         error instanceof ApiError && error.code === "habit_changed",
     );
     assert.equal(mocked.writes.length, 0);
+  }
+});
+
+test("previewing a changed date cannot let an older calendar occurrence update that task", async () => {
+  const mocked = mockNotion(true, notionPage({ date: "2027-01-09" }));
+  // The read-only preview refreshes the server mapping, but the user has not
+  // accepted the new date into their calendar.
+  const preview = await importNotion(userId, trackerUrl, undefined, trackerUrl);
+  assert.equal(preview.occurrences[0].date, "2027-01-09");
+  const before = mocked.requests.length;
+  await assert.rejects(
+    () => completeNotion(userId, pageId, true, trackerUrl, expectedOccurrence),
+    (error: unknown) => error instanceof ApiError && error.code === "habit_changed",
+  );
+  assert.equal(mocked.writes.length, 0);
+  assert.equal(mocked.requests.slice(before).some(url => url.startsWith("https://api.notion.com/")), false);
+  // After accepting the new occurrence, its matching identity can sync normally.
+  await completeNotion(userId, pageId, true, trackerUrl, { date: "2027-01-09", dataSourceId: sourceId });
+  assert.deepEqual(mocked.writes, [{ properties: { "done-field": { checkbox: true } } }]);
+});
+
+test("a stale source and missing or invalid occurrence identity cannot write to Notion", async () => {
+  let mocked = mockNotion();
+  await assert.rejects(
+    () => completeNotion(userId, pageId, true, trackerUrl, { ...expectedOccurrence, dataSourceId: otherPageId }),
+    (error: unknown) => error instanceof ApiError && error.code === "habit_changed",
+  );
+  assert.equal(mocked.requests.some(url => url.startsWith("https://api.notion.com/")), false);
+  assert.deepEqual(mocked.writes, []);
+  for (const expected of [undefined, {}, { date: "2027-02-31", dataSourceId: sourceId }, { date: "2027-01-08", dataSourceId: "wrong" }]) {
+    mocked = mockNotion();
+    await assert.rejects(
+      () => completeNotion(userId, pageId, true, trackerUrl, expected as typeof expectedOccurrence),
+      (error: unknown) => error instanceof ApiError && error.code === "invalid_occurrence_identity",
+    );
+    assert.deepEqual(mocked.requests, []);
+    assert.deepEqual(mocked.writes, []);
   }
 });
 
@@ -384,7 +435,7 @@ test('missing or invalid tracker links block import and completion before any re
     const mocked = mockNotion();
     const rejected = (error: unknown) => error instanceof ApiError && error.code === 'notion_link_required';
     await assert.rejects(() => importNotion(userId, sourceId, undefined, link), rejected);
-    await assert.rejects(() => completeNotion(userId, pageId, true, link), rejected);
+    await assert.rejects(() => completeNotion(userId, pageId, true, link, expectedOccurrence), rejected);
     assert.deepEqual(mocked.requests, []);
     assert.deepEqual(mocked.writes, []);
   }
@@ -396,17 +447,66 @@ test('a supplied tracker imports its own dated rows and rejects unrelated source
   assert.equal(result.dataSourceId, sourceId);
   assert.equal(result.occurrences.length, 1);
   assert.equal(result.occurrences[0].pageId, pageId);
-  assert.ok(mocked.requests.some(url => url.endsWith(`/data_sources/${sourceId}/query`)));
+  assert.ok(mocked.requests.some(url => new URL(url).pathname.endsWith(`/data_sources/${sourceId}/query`)));
   mocked = mockNotion();
   await assert.rejects(() => importNotion(userId, otherPageId, undefined, trackerUrl),
     (error: unknown) => error instanceof ApiError && error.code === 'notion_tracker_mismatch');
-  assert.equal(mocked.requests.some(url => url.endsWith('/query')), false);
+  assert.equal(mocked.requests.some(url => new URL(url).pathname.endsWith('/query')), false);
   assert.equal(mocked.requests.some(url => url.includes(`/data_sources/${otherPageId}`)), false);
+});
+
+test('Notion 2026 list queries request the dated habit fields instead of accepting the title-only default', async () => {
+  const mocked = mockNotion(true, notionPage({ done: true, frequency: 'Weekly' }));
+  const result = await importNotion(userId, trackerUrl, undefined, trackerUrl);
+  const query = new URL(mocked.requests.find(value => new URL(value).pathname.endsWith('/query'))!);
+  assert.deepEqual(query.searchParams.getAll('filter_properties'), Object.values(fields));
+  assert.equal(result.occurrences.length, 1);
+  assert.equal(result.occurrences[0].date, '2027-01-08');
+  assert.equal(result.occurrences[0].done, true);
+  assert.equal(result.occurrences[0].frequency, 'weekly');
+  assert.equal(result.occurrences[0].goal, 'Make time for books');
+  assert.deepEqual(result.warnings, []);
+});
+
+test('Notion property filters preserve encoded IDs without duplicate values across query pages', async () => {
+  const page = notionPage();
+  page.properties.DATE.id = 'date%3A%5B';
+  page.properties['DONE?'].id = 'done%3F%2F';
+  page.properties.FREQUENCY.id = 'freq%3E';
+  page.properties.Goal.id = 'goal%20id';
+  const mocked = mockNotion(true, page);
+  const providerFetch = globalThis.fetch;
+  let queryCount = 0;
+  globalThis.fetch = async (input, init) => {
+    const response = await providerFetch(input, init);
+    const url = new URL(String(input));
+    if (!url.pathname.endsWith('/query')) return response;
+    queryCount++;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.start_cursor, queryCount === 1 ? undefined : 'next-page');
+    const payload = await response.json();
+    return Response.json({
+      ...payload,
+      results: payload.results.map((row: object) => ({ ...row, id: queryCount === 1 ? pageId : otherPageId })),
+      has_more: queryCount === 1,
+      next_cursor: queryCount === 1 ? 'next-page' : null,
+    });
+  };
+  const result = await importNotion(userId, trackerUrl, undefined, trackerUrl);
+  const queries = mocked.requests.map(value => new URL(value)).filter(url => url.pathname.endsWith('/query'));
+  assert.equal(queries.length, 2);
+  for (const query of queries) {
+    const actual = query.searchParams.getAll('filter_properties');
+    assert.deepEqual(actual, Object.values(resolveNotionFields(page.properties)));
+    assert.equal(new Set(actual).size, actual.length);
+  }
+  assert.equal(result.occurrences.length, 2);
+  assert.deepEqual(result.warnings, []);
 });
 
 test('changing the supplied tracker never updates an occurrence imported from another source', async () => {
   const mocked = mockNotion();
-  await assert.rejects(() => completeNotion(userId, pageId, true, `https://www.notion.so/${otherPageId}`),
+  await assert.rejects(() => completeNotion(userId, pageId, true, `https://www.notion.so/${otherPageId}`, expectedOccurrence),
     (error: unknown) => error instanceof ApiError && error.code === 'notion_tracker_mismatch');
   assert.equal(mocked.requests.some(url => url.includes('/v1/pages/')), false);
   assert.deepEqual(mocked.writes, []);
