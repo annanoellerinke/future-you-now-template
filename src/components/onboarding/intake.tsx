@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { Planner } from "../planner-ui";
 import { EXERCISE_URL, Heading, type OnboardingFlow } from "./shared";
+import { NotionImportPanel } from "./notion-import";
 
 export function WelcomeStep({ flow }: { flow: OnboardingFlow }) {
   return (
@@ -318,17 +319,9 @@ export function AssetsStep({
                 />
               </label>
               {input === "notion" ? (
-                <>
-                  <p className="ob-help">
-                    The link is saved as a reference. To review habits now, add
-                    a tracker export or paste your written list.
-                  </p>
-                  {planner.connections.notion ? (
-                    <p className="ob-help">
-                      Your existing Notion connection is available in Setup.
-                    </p>
-                  ) : null}
-                </>
+                <p className="ob-help">
+                  Add your link, then connect below to preview and import your existing habits.
+                </p>
               ) : (
                 <p className="ob-help">
                   The board link is a reference for now. Original photos can be
@@ -338,9 +331,7 @@ export function AssetsStep({
             </div>
           ) : null}
           <p className="ob-link-note">
-            Adding a link doesn’t turn on syncing.
-            <br />
-            You can choose whether to connect an account later.
+            Links stay private. Nothing is imported or synced until you choose to connect.
           </p>
           {flow.draft.documents.length || flow.draft.photos.length ? (
             <section
@@ -389,6 +380,7 @@ export function AssetsStep({
           </button>
         </div>
       </div>
+      <NotionImportPanel flow={flow} planner={planner} />
     </>
   );
 }

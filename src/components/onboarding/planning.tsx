@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createDraftHabit } from "@/lib/onboarding";
 import { uid } from "@/lib/domain";
+import { selectedNotionOccurrences } from "@/lib/onboarding-notion";
+import { NotionImportReview } from "./notion-import";
 import {
   Heading,
   Optional,
@@ -470,6 +472,7 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
   const mini = flow.draft.path === "mini";
   const goals = flow.draft.goals;
   const enabled = flow.draft.habits.filter((h) => h.enabled);
+  const importedCount = selectedNotionOccurrences(flow.draft).length;
   const missing = enabled.filter(
     (h) =>
       !h.frequency ||
@@ -572,6 +575,7 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
           {goals.filter((g) => g.title.trim()).length}{" "}
           {goals.filter((g) => g.title.trim()).length === 1 ? "goal" : "goals"}{" "}
           · {enabled.length} {enabled.length === 1 ? "habit" : "habits"}
+          {importedCount ? ` · ${importedCount} dated Notion ${importedCount === 1 ? "entry" : "entries"}` : ""}
         </p>
         {missing ? (
           <p className="ob-missing-count">
@@ -596,10 +600,10 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
           ))}
         </details>
       ) : null}
-      <div className="ob-review-column-headings">
+      {goals.length || flow.draft.habits.length || !importedCount ? <div className="ob-review-column-headings">
         <h2>Your goals</h2>
         <h2>Habits that support them</h2>
-      </div>
+      </div> : null}
       <div className="ob-review-table">
         {goals.map((goal, i) => {
           const habits = flow.draft.habits.filter((h) => h.goalId === goal.id);
@@ -720,7 +724,8 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
           </section>
         ) : null}
       </div>
-      {!goals.length ? (
+      <NotionImportReview flow={flow} />
+      {!goals.length && !importedCount ? (
         <div className="ob-empty-review">
           <h2>Your plan starts here.</h2>
           <p>

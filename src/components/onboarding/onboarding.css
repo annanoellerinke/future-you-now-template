@@ -2787,6 +2787,65 @@
   margin: 18px 0 26px;
 }
 
+/* Notion import uses the same paper, ink, and controls as the planning steps. */
+.ob-notion-import {
+  margin-top: 32px;
+  padding: 26px 0;
+  border-top: 1px solid var(--ob-line);
+  border-bottom: 1px solid var(--ob-line);
+}
+.ob-notion-import h2 {
+  font-size: 26px;
+}
+.ob-notion-import h3 {
+  font-size: 23px;
+}
+.ob-notion-import > .ob-help,
+.ob-notion-preview > .ob-help {
+  max-width: 720px;
+  margin: 12px 0 18px;
+}
+.ob-notion-preview {
+  margin-top: 26px;
+}
+.ob-notion-selection,
+.ob-notion-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  margin: 18px 0;
+}
+.ob-notion-pages {
+  justify-content: space-between;
+  font-family: var(--ob-sans);
+  font-size: 12px;
+}
+.ob-shell .ob-notion-entry {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--ob-line);
+}
+.ob-notion-entry input {
+  margin: 3px 0 0;
+}
+.ob-notion-entry strong {
+  font-weight: 400;
+  font-size: 16px;
+  color: var(--ob-blue);
+}
+.ob-notion-entry-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.ob-notion-preview > .ob-button {
+  margin-top: 20px;
+}
+
 @media (max-width: 640px) {
   .ob-footer {
     grid-template-columns: minmax(0, 1fr) auto;

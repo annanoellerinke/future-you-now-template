@@ -3,6 +3,7 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { addDays, changeMonth, monthDays, parseDate } from "@/lib/domain";
 import { notionTrackerId } from "@/lib/notion-tracker";
+import { selectedNotionOccurrences } from "@/lib/onboarding-notion";
 import { Heading, Optional, paletteStyle, type OnboardingFlow } from "./shared";
 import type { Planner } from "../planner-ui";
 
@@ -377,8 +378,8 @@ export function SaveStep({
   ).length;
   const localReview = process.env.NEXT_PUBLIC_LOCAL_REVIEW === "1";
   const cloudAvailable = planner.cloudConfigured && !planner.conflict;
-  const notionAvailable = flow.providers.notion;
   const hasNotionLink = !!notionTrackerId(draft.references.notion);
+  const importedCount = selectedNotionOccurrences(draft).length;
   const radioKeys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
       ![
@@ -409,13 +410,6 @@ export function SaveStep({
         .querySelector<HTMLButtonElement>("[role=radio][aria-checked=true]")
         ?.focus(),
     );
-  };
-  const connect = async () => {
-    if (!hasNotionLink) return;
-    if (!(await flow.saveLater())) return;
-    if (!(await flow.prepareConnection())) return;
-    const trackerUrl = draft.references.notion;
-    await planner.connect("notion", trackerUrl, () => flow.isCurrentNotionLink(trackerUrl));
   };
   return (
     <>
@@ -521,38 +515,27 @@ export function SaveStep({
       {hasNotionLink ? <section className="ob-notion-option">
         <div>
           <div className="ob-section-title">
-            <h2>Also track in Notion</h2>
+            <h2>Your Notion tracker</h2>
             <Optional />
           </div>
           <p>
-            Connect the tracker link you supplied to keep its imported tasks up
-            to date as you check off habits here.
+            {importedCount
+              ? `${importedCount} dated ${importedCount === 1 ? "entry is" : "entries are"} included with the dates and completion history from your tracker.`
+              : "Your link is saved, but no Notion entries are included yet."}
           </p>
           <p className="ob-help">
-            {planner.connections.notion
-              ? "Notion is connected. Only linked, imported tasks will sync."
-              : localReview
-                ? "Connections are disabled for this local review. Your calendar works here without them."
-                : !notionAvailable
-                  ? "Notion isn’t enabled for this calendar yet. You can add it later."
-                  : !planner.user
-                    ? "Sign in to connect. You can do this later."
-                    : "Choose which Notion pages the calendar can access. You can import your tracker in Setup."}
+            {importedCount && planner.connections.notion && draft.saving === "cloud"
+              ? "Connected. Checking off an imported entry in your calendar will update that exact entry in Notion."
+              : importedCount
+                ? "These entries will be saved in your calendar. Stay signed in with cloud saving and connect Notion for future check-offs to sync."
+                : "Return to your materials to connect and preview the tracker, or continue with the goals and habits already in this plan."}
           </p>
         </div>
         <div className="ob-notion-action">
-          {planner.connections.notion ? (
-            <span className="ob-connected">Connected ✓</span>
-          ) : (
-            <button
-              className="ob-button ob-sans-button"
-              disabled={!planner.user || !notionAvailable || !!flow.busy}
-              onClick={() => void connect()}
-            >
-              Connect Notion
-            </button>
-          )}
-          {!planner.user && notionAvailable ? <span>Sign in first</span> : null}
+          <button className="ob-button ob-sans-button" disabled={!!flow.busy}
+            onClick={() => flow.setDraft(d => { d.step = importedCount ? "review" : "assets"; })}>
+            {importedCount ? "Review Notion entries" : "Connect and import"}
+          </button>
         </div>
       </section> : null}
       <section className="ob-final-summary">
@@ -566,6 +549,7 @@ export function SaveStep({
           {habitCount === 1 ? "habit" : "habits"} · {draft.photoCount} photos
           per day
         </p>
+        {importedCount ? <p>{importedCount} dated Notion {importedCount === 1 ? "entry" : "entries"}</p> : null}
         {draft.photos.length < draft.photoCount ? (
           <p className="ob-help">
             {draft.photos.length
