@@ -3,66 +3,136 @@
 import { useRef, useState } from "react";
 import type { Planner } from "../planner-ui";
 import { EXERCISE_URL, Heading, type OnboardingFlow } from "./shared";
+import { createDraftHabit, firstDraftDate, type DraftHabit } from "@/lib/onboarding";
+import { localDate, parseDate } from "@/lib/domain";
+import { HabitFields } from "./planning";
 import { NotionImportPanel } from "./notion-import";
 
-export function WelcomeStep({ flow }: { flow: OnboardingFlow }) {
+export function WelcomeStep({
+  flow, planner, onSettings,
+}: {
+  flow: OnboardingFlow;
+  planner: Planner;
+  onSettings: () => void;
+}) {
+  const { draft } = flow;
+  const [firstHabit] = useState<DraftHabit>(() => ({
+    ...createDraftHabit(), frequency: "daily",
+  }));
+  const habit = draft.habits[0] ?? firstHabit;
+  // A person who backs out of a longer draft must be able to review all of it.
+  // Never silently commit goals, imports or extra habits via the one-habit form.
+  const expanded = !!(
+    draft.goals.length || draft.day || draft.habits.length > 1 ||
+    !habit.enabled || !habit.frequency || habit.goalId || habit.cue || habit.smallVersion ||
+    draft.documents.length || draft.photos.length || draft.notionImport || draft.pendingNotes?.trim() ||
+    draft.references.notion || draft.references.pinterest || draft.intention || draft.milestone.enabled
+  );
+  const timezone = flow.existingPlan ? planner.state.profile.timezone : draft.timezone;
+  const today = localDate(new Date(), timezone);
+  const first = !expanded && draft.startDate ? firstDraftDate(draft) : undefined;
+  const firstLabel = first && parseDate(first).toLocaleDateString("en-US", {
+    weekday: "short", month: "short", day: "numeric",
+  });
+  const start = (path: "mini" | "completed") => {
+    flow.setError("");
+    flow.setDraft((d) => {
+      if (!expanded && !habit.title.trim()) d.habits = [];
+      if (d.pendingNotes?.trim() && path === "mini") {
+        d.step = "assets";
+        d.intakeTab = "text";
+        flow.setError("Add or clear your pasted notes before starting the exercise.");
+        return;
+      }
+      d.path = path;
+      d.step = path === "mini" ? "day" : "assets";
+    });
+  };
   return (
     <div className="ob-welcome">
       <Heading
-        title={
-          <>
-            Have you completed the
-            <br className="ob-desktop-break" /> annual planning exercise?
-          </>
-        }
-        intro="We’ll use your goals, habits, and images to create your calendar."
+        chapter="Your first page"
+        title={expanded ? "Pick up your plan." : "What’s one habit you’d like to start?"}
+        intro={expanded
+          ? "Your draft is here. Review what you’ve added or keep planning."
+          : flow.existingPlan
+            ? "This habit will be added to your existing calendar."
+            : "Start with one habit. You can build the rest of your calendar as you go."}
       />
-      <div className="ob-choice-grid">
-        <button
-          className="ob-choice"
-          onClick={() =>
-            flow.setDraft((d) => {
-              d.path = "completed";
-              d.step = "assets";
-            })
-          }
-        >
-          <span className="ob-choice-title">
-            Yes, I’ve completed it <span aria-hidden="true">→</span>
-          </span>
-          <span className="ob-choice-description">
-            Bring your planning document <br />
-            and any habits or images you have.
-          </span>
+      {expanded && flow.error && <p className="ob-error" role="alert">{flow.error}</p>}
+      {expanded ? (
+        <button className="ob-button ob-open" onClick={() => flow.setDraft((d) => {
+          d.step = d.pendingNotes?.trim() ? "assets" : d.path === "mini" && !d.goals.length ? "day" :
+            d.references.notion && !d.notionImport && !d.notionImportSkipped ? "assets" : "review";
+        })}>
+          Continue my draft <span aria-hidden="true">→</span>
         </button>
-        <button
-          className="ob-choice"
-          onClick={() =>
-            flow.setDraft((d) => {
-              d.step = "path";
-            })
+      ) : (
+        <form className="ob-quick" onSubmit={(event) => {
+          event.preventDefault();
+          if (!habit.title.trim()) {
+            flow.setError("Write one action to begin.");
+            return;
           }
-        >
-          <span className="ob-choice-title">
-            Not yet <span aria-hidden="true">→</span>
-          </span>
-          <span className="ob-choice-description">
-            Start with the full exercise or <br />a 15-minute mini version.
-          </span>
+          flow.setDraft((d) => {
+            d.path = null;
+            d.saving = planner.user ? "cloud" : "browser";
+          });
+          void flow.finish();
+        }}>
+          <fieldset disabled={!!flow.busy}>
+            <HabitFields flow={flow} habit={habit} quick />
+            <label className="ob-start">
+              Start date
+              <input
+                type="date"
+                required
+                value={draft.startDate}
+                onChange={(e) => flow.setDraft((d) => {
+                  d.startDate = e.target.value;
+                  d.month = d.startDate.slice(0, 7);
+                })}
+              />
+            </label>
+            {first && first > today && draft.startDate <= today && (
+              <p className="ob-help">First scheduled for {firstLabel}.</p>
+            )}
+            <button className="ob-button ob-open" type="submit">
+              {flow.busy ? "One moment…" : draft.startDate > today
+                ? firstLabel ? `Open ${firstLabel}` : "Open my first day"
+                : "Open today’s page"}
+              <span aria-hidden="true">→</span>
+            </button>
+          </fieldset>
+          {flow.error && <p className="ob-error" role="alert">{flow.error}</p>}
+          <p className="ob-help ob-privacy">
+            {planner.user ? "Saved privately to your account." : (
+              <>
+                Saved in this browser only. Clearing site data erases your calendar.
+                {planner.cloudConfigured && (
+                  <>{" "}<button type="button" className="ob-text-button ob-underlined"
+                    disabled={!!flow.busy} onClick={() => void flow.signIn()}>
+                    Sign in with GitHub to use it across devices
+                  </button>.</>
+                )}
+              </>
+            )}
+          </p>
+          {planner.conflict && <button type="button" className="ob-text-button ob-underlined"
+            onClick={onSettings}>Review cloud saving in Setup</button>}
+        </form>
+      )}
+      <nav className="ob-other-paths" aria-label="Other ways to start">
+        <button disabled={!!flow.busy} onClick={() => start("completed")}>
+          Bring my plan or tracker <span aria-hidden="true">→</span>
         </button>
-      </div>
-      <div className="ob-exercise">
-        <p>For a thoughtful starting point, try the full exercise.</p>
+        <button disabled={!!flow.busy} onClick={() => start("mini")}>
+          Try the 15-minute exercise <span aria-hidden="true">→</span>
+        </button>
         <a href={EXERCISE_URL} target="_blank" rel="noreferrer">
-          The Annual Planning Exercise That Changed My Life{" "}
-          <span aria-hidden="true">↗</span>
+          Read Anna’s annual exercise <span aria-hidden="true">↗</span>
         </a>
-      </div>
-      <p className="ob-computer-hint">
-        Gathering documents and photos is easiest on a computer.
-        <br />
-        You can continue on your phone, too.
-      </p>
+      </nav>
     </div>
   );
 }
@@ -149,10 +219,8 @@ export function AssetsStep({
   planner: Planner;
 }) {
   const picker = useRef<HTMLInputElement>(null);
-  const [input, setInput] = useState<"text" | "notion" | "pinterest" | null>(
-    null,
-  );
-  const [text, setText] = useState("");
+  const input = flow.draft.intakeTab;
+  const text = flow.draft.pendingNotes || "";
   const [dragging, setDragging] = useState(false);
   const addFiles = (files: File[]) => {
     if (files.length) void flow.importFiles(files);
@@ -160,8 +228,8 @@ export function AssetsStep({
   return (
     <>
       <Heading
-        title="Bring your plans with you."
-        intro="Add your completed exercise and the materials you’d like in your calendar."
+        title="What do you already do or track?"
+        intro="Paste a routine, bring your tracker or add the annual exercise. You’ll review everything before saving."
       />
       <p className="ob-once">
         One document can cover several items. You only need to upload it once.
@@ -172,8 +240,8 @@ export function AssetsStep({
             {[
               [
                 "Your planning document",
-                "Your completed Future You Now document, including your vision, categories, and goals.",
-                "",
+                "Your notes, goals or completed annual exercise.",
+                "optional",
               ],
               [
                 "Your habits or tracker",
@@ -260,7 +328,9 @@ export function AssetsStep({
                 className="ob-button ob-sans-button"
                 key={option}
                 aria-expanded={input === option}
-                onClick={() => setInput(input === option ? null : option)}
+                onClick={() => flow.setDraft((d) => {
+                  d.intakeTab = input === option ? undefined : option;
+                })}
               >
                 {option === "text"
                   ? "Paste text"
@@ -277,8 +347,6 @@ export function AssetsStep({
                 e.preventDefault();
                 if (text.trim()) {
                   flow.importText(text, "Pasted planning notes");
-                  setText("");
-                  setInput(null);
                 }
               }}
             >
@@ -288,7 +356,10 @@ export function AssetsStep({
                   autoFocus
                   rows={7}
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  maxLength={500000}
+                  onChange={(e) => flow.setDraft((d) => {
+                    d.pendingNotes = e.target.value;
+                  })}
                   placeholder="Paste your own goals, habits, schedules, and any notes you want to include."
                 />
               </label>
@@ -309,7 +380,7 @@ export function AssetsStep({
                 <input
                   autoFocus
                   type="url"
-                  placeholder="https://…"
+                  placeholder={input === "notion" ? "https://www.notion.so/…" : "https://www.pinterest.com/you/board/"}
                   value={flow.draft.references[input]}
                   onChange={(e) =>
                     flow.setDraft((d) => {
@@ -325,7 +396,7 @@ export function AssetsStep({
               ) : (
                 <p className="ob-help">
                   The board link is a reference for now. Original photos can be
-                  uploaded here; live Pinterest access is optional later.
+                  uploaded here. Live Pinterest access is optional later.
                 </p>
               )}
             </div>
@@ -368,16 +439,7 @@ export function AssetsStep({
           <p className="ob-later">
             Add what you have. You can fill in gaps later.
           </p>
-          <button
-            className="ob-text-button"
-            onClick={() =>
-              flow.setDraft((d) => {
-                d.step = "review";
-              })
-            }
-          >
-            I don’t have these materials yet
-          </button>
+
         </div>
       </div>
       <NotionImportPanel flow={flow} planner={planner} />

@@ -21,7 +21,7 @@ export function DayStep({ flow }: { flow: OnboardingFlow }) {
       <Heading
         chapter="Mini exercise · Your day · About 3 minutes"
         title="Picture an ordinary day you’d love."
-        intro="From waking up to going to bed, describe what happens and how it feels."
+        intro="What do you already do or track? Start there, then imagine the rest of your day."
       />
       <div className="ob-day-layout">
         <label className="ob-day-field">
@@ -47,9 +47,12 @@ export function DayStep({ flow }: { flow: OnboardingFlow }) {
           <p>How do you spend your time?</p>
           <p>What do you make room for?</p>
           <p>How would you like to feel throughout the day?</p>
-          <p className="ob-help">
-            We’ll work out the practical steps afterward.
-          </p>
+          <button className="ob-text-button ob-underlined" onClick={() => flow.setDraft((d) => {
+            d.path = "completed";
+            d.step = "assets";
+          })}>
+            Bring a plan or tracker instead →
+          </button>
         </aside>
       </div>
     </>
@@ -125,13 +128,16 @@ export function HabitFields({
   flow,
   habit,
   compact = false,
+  quick = false,
 }: {
   flow: OnboardingFlow;
   habit: DraftHabit;
   compact?: boolean;
+  quick?: boolean;
 }) {
   const change = (recipe: (h: DraftHabit) => void) =>
     flow.setDraft((d) => {
+      if (quick && !d.habits.length) d.habits.push({ ...habit });
       const h = d.habits.find((h) => h.id === habit.id);
       if (h) recipe(h);
     });
@@ -146,8 +152,9 @@ export function HabitFields({
       className={`ob-habit-fields ${compact ? "ob-habit-fields-compact" : ""}`}
     >
       <label>
-        What will you do?
+        {quick ? "I want to" : "What will you do?"}
         <input
+          required={quick}
           maxLength={180}
           value={habit.title}
           onChange={(e) =>
@@ -155,10 +162,10 @@ export function HabitFields({
               h.title = e.target.value;
             })
           }
-          placeholder="An action you can tell you’ve completed"
+          placeholder={quick ? "Write for 30 minutes" : "An action you can tell you’ve completed"}
         />
       </label>
-      <p className="ob-help">Be specific enough to know when you’ve done it.</p>
+      {!quick && <p className="ob-help">Be specific enough to know when you’ve done it.</p>}
       <div className="ob-habit-schedule">
         <label>
           How often?
@@ -177,7 +184,7 @@ export function HabitFields({
               })
             }
           >
-            <option value="">Choose frequency</option>
+            {!quick && <option value="">Choose frequency</option>}
             <option value="daily">Every day</option>
             <option value="specific">Specific days</option>
             <option value="target">Days per week</option>
@@ -252,28 +259,30 @@ export function HabitFields({
           For shorter months, this falls on the last available day.
         </p>
       ) : null}
-      <label className="ob-cue-field">
-        When would this fit? <Optional />
-        <input
-          maxLength={180}
-          value={habit.cue || ""}
-          onChange={(e) =>
+      {!quick && (<>
+        <label className="ob-cue-field">
+          When would this fit? <Optional />
+          <input
+            maxLength={180}
+            value={habit.cue || ""}
+            onChange={(e) =>
+              change((h) => {
+                h.cue = e.target.value;
+              })
+            }
+            placeholder="A time or routine that will help you remember"
+          />
+        </label>
+        <SmallAlternative
+          habit={habit}
+          onChange={(value) =>
             change((h) => {
-              h.cue = e.target.value;
+              h.smallVersion = value;
             })
           }
-          placeholder="A time or routine that will help you remember"
         />
-      </label>
-      <SmallAlternative
-        habit={habit}
-        onChange={(value) =>
-          change((h) => {
-            h.smallVersion = value;
-          })
-        }
-      />
-      {compact ||
+      </>)}
+      {compact || (!quick && !habit.goalId) ||
       (habit.goalId &&
         !flow.draft.goals.some(
           (g) => g.id === habit.goalId && g.title.trim(),
@@ -409,6 +418,13 @@ export function HabitsStep({ flow }: { flow: OnboardingFlow }) {
               </div>
             );
           })}
+          {flow.draft.habits.filter(h => h.enabled && !goals.some(g => g.id === h.goalId)).map(h => (
+            <button className={`ob-habit-tab ${h.id === selected?.id ? "is-selected" : ""}`}
+              key={h.id} onClick={() => setSelectedId(h.id)} aria-pressed={h.id === selected?.id}>
+              {h.title || "Write your habit"}
+              <span>No specific goal</span>
+            </button>
+          ))}
           <p className="ob-help ob-goal-note">
             You can keep a goal in your plan without adding a habit yet.
           </p>
@@ -473,11 +489,21 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
   const goals = flow.draft.goals;
   const enabled = flow.draft.habits.filter((h) => h.enabled);
   const importedCount = selectedNotionOccurrences(flow.draft).length;
-  const missing = enabled.filter(
-    (h) =>
-      !h.frequency ||
-      (h.frequency === "weekly" && !h.weeklyTarget && !h.weekdays.length),
-  ).length;
+  const missingSchedule = (h: DraftHabit) =>
+    !h.frequency ||
+    (h.frequency === "weekly" && !h.weeklyTarget && !h.weekdays.length) ||
+    (h.frequency === "monthly" && (!Number.isInteger(h.monthDay) || h.monthDay < 1 || h.monthDay > 31));
+  const missing = enabled.filter(missingSchedule).length;
+  const normalized = (h: DraftHabit) => h.title.trim().toLowerCase().replace(/\s+/g, " ");
+  const titles = new Map<string, number>();
+  for (const h of enabled) titles.set(normalized(h), (titles.get(normalized(h)) || 0) + 1);
+  const repeated = (h: DraftHabit) => !!h.title.trim() && (titles.get(normalized(h)) || 0) > 1;
+  // Keep the rows stable while typing, even once a missing schedule is filled in.
+  const [toCheck] = useState(() => new Set(
+    enabled.filter(h => missingSchedule(h) || repeated(h) || !h.title.trim()).map(h => h.id),
+  ));
+  const checkFirst = flow.draft.habits.filter(h => toCheck.has(h.id));
+  const settled = flow.draft.habits.filter(h => !toCheck.has(h.id));
   const addGoal = () => {
     const goal = { id: uid(), title: "", why: "" };
     flow.setDraft((d) => {
@@ -506,12 +532,13 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
         <div className="ob-section-top">
           <h4>{habit.title || "Your new habit"}</h4>
           <button
+            aria-expanded={editingHabit === habit.id}
             className="ob-text-button ob-underlined"
             onClick={() =>
               setEditingHabit(editingHabit === habit.id ? null : habit.id)
             }
           >
-            {editingHabit === habit.id ? "Done editing" : "Edit habit"}
+            {editingHabit === habit.id ? "Done editing" : habit.enabled && missingSchedule(habit) ? "Set schedule" : "Edit habit"}
           </button>
         </div>
         {editingHabit === habit.id ? (
@@ -519,41 +546,29 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
         ) : (
           <>
             <p
-              className={`ob-schedule-summary ${!habit.frequency && habit.enabled ? "is-missing" : ""}`}
+              className={`ob-schedule-summary ${missingSchedule(habit) && habit.enabled ? "is-missing" : ""}`}
             >
+              {toCheck.has(habit.id) && habit.goalId && <>{goals.find(g => g.id === habit.goalId)?.title} · </>}
               <ScheduleSummary habit={habit} />
+              {habit.enabled && habit.cue && <> · {habit.cue}</>}
+              {habit.enabled && habit.smallVersion && <> · Smaller goal: {habit.smallVersion}</>}
             </p>
-            {habit.cue ? <p className="ob-habit-cue">{habit.cue}</p> : null}
-            {habit.enabled && !habit.frequency ? (
-              <p className="ob-help">
-                Not found in your materials. Choose a schedule before including
-                this habit.
-              </p>
-            ) : null}
+            {habit.enabled && repeated(habit) && (
+              <p className="ob-help">This title appears more than once. Check both schedules.</p>
+            )}
           </>
         )}
-        {habit.enabled && editingHabit !== habit.id ? (
-          <SmallAlternative
-            habit={habit}
-            onChange={(value) =>
-              patch((h) => {
-                h.smallVersion = value;
-              })
-            }
-          />
-        ) : null}
-        <button
-          className="ob-text-button ob-underlined ob-include-habit"
-          onClick={() =>
-            patch((h) => {
-              h.enabled = !h.enabled;
-            })
-          }
-        >
-          {habit.enabled
-            ? "Leave this habit out for now"
-            : "Include this habit"}
-        </button>
+        {(!habit.enabled || editingHabit === habit.id || missingSchedule(habit) || repeated(habit)) && (
+          <button
+            className="ob-text-button ob-underlined ob-include-habit"
+            onClick={() => {
+              patch((h) => { h.enabled = !h.enabled; });
+              if (editingHabit === habit.id) setEditingHabit(null);
+            }}
+          >
+            {habit.enabled ? "Leave this habit out for now" : "Include this habit"}
+          </button>
+        )}
       </div>
     );
   };
@@ -600,13 +615,22 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
           ))}
         </details>
       ) : null}
-      {goals.length || flow.draft.habits.length || !importedCount ? <div className="ob-review-column-headings">
+      {checkFirst.length > 0 && (
+        <section className="ob-review-row ob-check-first">
+          <div>
+            <h2>Check these first</h2>
+            <p className="ob-help">Review repeated actions and any missing details.</p>
+          </div>
+          <div className="ob-review-habits">{checkFirst.map(renderHabit)}</div>
+        </section>
+      )}
+      {goals.length || settled.length ? <div className="ob-review-column-headings">
         <h2>Your goals</h2>
         <h2>Habits that support them</h2>
       </div> : null}
       <div className="ob-review-table">
         {goals.map((goal, i) => {
-          const habits = flow.draft.habits.filter((h) => h.goalId === goal.id);
+          const habits = settled.filter((h) => h.goalId === goal.id);
           return (
             <section className="ob-review-row" key={goal.id}>
               <div className="ob-review-goal">
@@ -688,14 +712,11 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
               <div className="ob-review-habits">
                 {habits.length ? (
                   habits.map(renderHabit)
+                ) : checkFirst.some(h => h.goalId === goal.id) ? (
+                  <p className="ob-help">See the habits above.</p>
                 ) : (
                   <div className="ob-no-habit">
-                    <h4>No habit for now</h4>
-                    <p>
-                      Keep this goal in your plan.
-                      <br />
-                      Add a habit whenever you’re ready.
-                    </p>
+                    <p>No habits yet.</p>
                   </div>
                 )}
                 <button
@@ -708,7 +729,7 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
             </section>
           );
         })}
-        {flow.draft.habits.some((h) => !h.goalId) ? (
+        {settled.some((h) => !h.goalId) ? (
           <section className="ob-review-row">
             <div className="ob-review-goal">
               <div>
@@ -719,17 +740,17 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
               </div>
             </div>
             <div className="ob-review-habits">
-              {flow.draft.habits.filter((h) => !h.goalId).map(renderHabit)}
+              {settled.filter((h) => !h.goalId).map(renderHabit)}
             </div>
           </section>
         ) : null}
       </div>
       <NotionImportReview flow={flow} />
-      {!goals.length && !importedCount ? (
+      {!goals.length && !flow.draft.habits.length && !importedCount ? (
         <div className="ob-empty-review">
           <h2>Your plan starts here.</h2>
           <p>
-            Add a goal in your own words. You can keep source notes open above
+            Add a habit or a goal in your own words. You can keep source notes open above
             as you review.
           </p>
         </div>
@@ -739,7 +760,7 @@ export function ReviewStep({ flow }: { flow: OnboardingFlow }) {
           + Add a goal
         </button>
         <button className="ob-text-button" onClick={() => addHabit()}>
-          + Add a habit
+          {goals.length ? "+ Add a habit without a goal" : "+ Add a habit"}
         </button>
       </div>
       <p className="ob-review-assurance">
