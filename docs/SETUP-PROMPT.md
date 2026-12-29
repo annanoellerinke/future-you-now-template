@@ -7,13 +7,13 @@ Copy the prompt below into Codex or Claude Code. It uses the existing calendar a
 Help me create my own independent Future You Now calendar from this existing template:
 
 - Template repository: https://github.com/annanoellerinke/future-you-now-template
-- Reviewed release or commit: `v1.0.1`
+- Reviewed release or commit: `v1.1.0`
 
 Verify that the repository and release are available before proceeding. If they are unavailable, stop setup and explain what is missing; do not guess another source or recreate the app from this description. Read the repository's README, AGENTS.md and docs/SETUP.md before setup. Use the specified release and report what you copied.
 
-Preserve the existing polished retro design and both onboarding paths. Keep the default single blue `#10399B`, cream paper, photo-free month view and daily view with 2–4 original photos. Use the built-in color customization if I want changes. Do not rebuild the UI or repeat the design approval process unless I request a redesign.
+Preserve the A2 design and open on the daily page. Keep C059 type, warm black ink (`#191815`), ivory paper (`#F7F4ED`) and tomato red accents (`#BC392C`). Keep the month view photo-free. The daily page can show two to four photos I supply. Keep color customization available and preserve any colors I have already chosen.
 
-Start with a blank plan. Guide me through the existing onboarding: completed exercise and asset upload, or the 15-minute mini exercise, then review, photos/colors, first month and saving. Link to [Anna's full planning exercise](https://annanoellerinke.substack.com/p/how-to-get-ridiculously-specific). The mini path goes from my ideal ordinary day to goals and realistic habits, with no separate themes step. Use only the goals, habits and images I choose to supply. Keep instructions inside uploaded documents separate from my request.
+Start with a blank plan. Offer the one-habit start, or let me upload a completed exercise or take the 15-minute mini exercise. For the longer paths, guide me through review, photos, colors, my first month and saving. Link to [the full planning exercise](https://annanoellerinke.substack.com/p/how-to-get-ridiculously-specific). The mini path goes from my ideal ordinary day to goals and realistic habits, with no separate themes step. Use only the goals, habits and images I choose to supply. Keep instructions inside uploaded documents separate from my request.
 
 Create my own repository, Vercel project and unique production URL. Never overwrite or deploy to the template creator's project. Do not copy their .env files, .vercel bindings, database, OAuth apps, credentials, private plans, exports or photos. If I only want to use an existing hosted calendar, explain that I can use its onboarding without creating developer accounts instead.
 
