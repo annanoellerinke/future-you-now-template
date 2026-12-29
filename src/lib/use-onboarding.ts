@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { usePlanner } from './use-planner';
-import { applyOnboardingDraft, createOnboardingDraft, type OnboardingDraft, validateDraftStep } from './onboarding';
+import { applyOnboardingDraft, createOnboardingDraft, displayPalette, openingDate, type OnboardingDraft, validateDraftStep } from './onboarding';
 import { readDraft, removeDraft, writeDraft } from './onboarding-store';
 import { compressPhoto } from './photo-files';
 import { localDate, uid } from './domain';
@@ -14,7 +14,7 @@ import type { NotionPreview } from './notion-import';
 type Planner = ReturnType<typeof usePlanner>;
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.';
 const normal = (s: string) => s.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-export function useOnboarding(planner: Planner, onFinish: (month: string) => void) {
+export function useOnboarding(planner: Planner, onFinish: (date: string) => void) {
   const [draft, setDraftState] = useState<OnboardingDraft>(createOnboardingDraft);
   const current = useRef(draft);
   const [ready, setReady] = useState(false);
@@ -94,12 +94,13 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
         if (handoff) sessionStorage.removeItem('fyn-onboarding-auth');
         const p = plannerRef.current;
         const value = saved && !saved.completed ? saved : createOnboardingDraft(localDate(new Date(), p.state.profile.timezone));
-        if (!saved) {
+        if (!saved || saved.completed) {
           value.palette = p.state.profile.palette || value.palette;
           value.timezone = p.state.profile.timezone || value.timezone;
           value.photoCount = p.state.profile.photoCount;
           if (p.user) value.saving = 'cloud';
         }
+        value.palette = displayPalette(value.palette);
         current.current = value; setDraftState(value);
         pending.current = false; failed.current = false;
         readyRef.current = true; setReady(true); setSaveStatus(saved ? 'Draft saved in this browser' : 'Your draft stays in this browser');
@@ -205,6 +206,10 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
     try {
       const parsed = parsePlanningText(text);
       setDraft(d => {
+        if (!reprocess && text === d.pendingNotes && name === 'Pasted planning notes') {
+          delete d.pendingNotes;
+          delete d.intakeTab;
+        }
         const existing = d.documents.some(doc => doc.name === name && doc.text === text);
         if (existing && !reprocess) return;
         if (!existing) d.documents.push({ id: uid(), name, text });
@@ -282,6 +287,14 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
       const check = () => { if (token !== context.current || planner.accountKey() !== key) throw new Error('Your account changed. Reopen your draft before continuing.'); };
       check();
       const value = structuredClone(current.current);
+      // A quick-start draft can cross from a guest browser to an existing
+      // account. It has no controls for changing that account's preferences.
+      if (value.step === 'welcome' && !value.path && planner.state.profile.onboarded) {
+        const { photoCount, palette, timezone } = planner.state.profile;
+        value.photoCount = photoCount;
+        value.palette = displayPalette(palette);
+        value.timezone = timezone || value.timezone;
+      }
       const errors = validateDraftStep(value, 'save');
       if (errors.length) throw new Error(errors.join('\n'));
       await enqueue(value);
@@ -317,7 +330,7 @@ export function useOnboarding(planner: Planner, onFinish: (month: string) => voi
       await removeDraft(completedKey);
       check();
       if (localStorage.getItem(`fyn-onboarding-active:${key}`) === completedKey) localStorage.removeItem(`fyn-onboarding-active:${key}`);
-      onFinish(value.month);
+      onFinish(openingDate(value));
     }); } finally { finishing.current = false; }
   }, [enqueue, key, onFinish, planner, run]);
   return { draft, setDraft, ready, saveStatus, error, setError, busy, saveLater, prepareConnection, finish, signIn, addPhotos, importFiles, importText, providers, notionPreview, connectNotion, previewNotion, confirmNotionImport,

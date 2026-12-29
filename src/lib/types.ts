@@ -13,6 +13,10 @@ export interface Goal {
 }
 export interface Habit {
   id: string;
+  /** Versions share one calendar entry per date. An original habit is its own series. */
+  seriesId?: string;
+  /** Inclusive breaks, retained so revisiting an earlier month never creates missed days. */
+  pauses?: { from: string; through: string }[];
   title: string;
   goalId?: string;
   frequency: Frequency;
