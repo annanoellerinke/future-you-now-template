@@ -1,27 +1,34 @@
 "use client";
-import { useEffect, useState } from "react";
-import type { Occurrence } from "@/lib/types";
+
+import { useEffect, useRef, useState } from "react";
+import type { Completion, Occurrence, PlannerState } from "@/lib/types";
 import { matchesNotionTracker } from "@/lib/notion-tracker";
 import { SignInButton } from "./account-access";
+import { AddHabit, HabitMenu } from "./plan-views";
 import {
   addDays,
-  changeMonth,
-  isFlexibleWeeklyOccurrence,
+  managedHabits,
+  progressForDates,
+  dayProgress,
+  dayProgressLabel,
   monthDays,
-  occurrencesForDate,
-  photoIdsForDate,
+  changeMonth,
+  weekStart,
+  weeklyProgressForDate,
+  setWeeklyOccurrence,
   setOccurrence,
+  photoIdsForDate,
   previousIntention,
   reviewMonth,
-  setWeeklyOccurrence,
-  weeklyProgressForDate,
+  periodProgress,
+  isFlexibleWeeklyOccurrence,
+  occurrencesForDate,
 } from "@/lib/domain";
 import {
   Check,
   Circle,
-  Empty,
   GoalSelect,
-  Nav,
+  PageArrows,
   PhotoImage,
   monthLabel,
   parseDate,
@@ -30,168 +37,521 @@ import {
   type View,
 } from "./planner-ui";
 
+const weekdays = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+type Mark = ReturnType<typeof dayProgress>["mark"];
+
+function Ink({ mark }: { mark: Mark }) {
+  if (mark === "blank") return null;
+  return (
+    <span aria-hidden="true" className={"ink-mark " + mark}>
+      {mark === "full" ? (
+        <Check />
+      ) : mark === "partial" ? (
+        <svg viewBox="0 0 19 19">
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeWidth="1.6"
+            d="M12 2Q4.7.2 2.3 7.4Q.5 15 7.6 17Q15 19 17 11Q19 2 9 1.6"
+          />
+          <path fill="currentColor" d="M10 1.6Q1 2 2 10Q2 16 9 17Z" />
+        </svg>
+      ) : null}
+    </span>
+  );
+}
+
+function DateCell({
+  date,
+  today,
+  selected,
+  progress,
+  state,
+  onDay,
+  week = false,
+  finish = false,
+}: {
+  progress: ReturnType<typeof dayProgress>;
+  date: string;
+  today: string;
+  selected?: string;
+  state: PlannerState;
+  onDay: (date: string) => void;
+  week?: boolean;
+  finish?: boolean;
+}) {
+  const dow = parseDate(date).getDay();
+  const current = date === today;
+  const chosen = date === selected;
+  const description = dayProgressLabel(state, date, progress);
+  return (
+    <button
+      type="button"
+      onClick={() => onDay(date)}
+      aria-label={
+        weekdays[dow] +
+        ", " +
+        shortDate(date) +
+        ", " +
+        date.slice(0, 4) +
+        (current ? ", today" : "") +
+        (chosen && !current ? ", selected" : "") +
+        ", " +
+        description
+      }
+      aria-current={current ? "date" : undefined}
+      title={description}
+      className={
+        "date-cell" +
+        (dow === 0 ? " sun" : "") +
+        (chosen && !current ? " selected-day" : "") +
+        (finish ? " finished" : "")
+      }
+    >
+      {week && <span className="dow">{weekdays[dow][0]}</span>}
+      <span className="figure">
+        <span>{Number(date.slice(-2))}</span>
+        {current && <Circle />}
+      </span>
+      <Ink mark={progress.mark} />
+    </button>
+  );
+}
+
+type CalendarProps = {
+  planner: Planner;
+  today: string;
+  onView: (view: View) => void;
+};
 export function MonthView({
   planner,
   month,
   setMonth,
   today,
+  pinned,
   onDay,
+  onView,
+}: CalendarProps & {
+  month: string;
+  setMonth: (month: string) => void;
+  pinned?: string;
+  onDay: (date: string) => void;
+}) {
+  const { state } = planner;
+  const days = monthDays(month);
+  const counts = { full: 0, partial: 0, flexible: 0, blank: 0 };
+  const calendar = progressForDates(state, days);
+  for (const result of calendar.values()) counts[result.mark]++;
+  while (days.length % 7) days.push(null);
+  const jump = useRef<HTMLDialogElement>(null);
+  const title = monthLabel(month);
+  return (
+    <section className="wall">
+      <PageArrows
+        unit="month"
+        onMove={(n) => setMonth(changeMonth(month, n))}
+      />
+      <div className="printed-month">
+        <h1>
+          <button
+            className={"month-name" + (title.length > 7 ? " long-month" : "")}
+            aria-label={title + " " + month.slice(0, 4) + ", go to month"}
+            aria-haspopup="dialog"
+            onClick={() => jump.current?.showModal()}
+          >
+            <span>{month.slice(0, 4)}</span>
+            <strong>{title}</strong>
+            <span>{month.slice(0, 4)}</span>
+          </button>
+        </h1>
+        <dialog className="jump" ref={jump}>
+          <form
+            method="dialog"
+            key={month}
+            onSubmit={(event) => {
+              const value = new FormData(event.currentTarget).get("month");
+              if (typeof value !== "string" || !/^\d{4}-\d{2}$/.test(value)) {
+                event.preventDefault();
+                return;
+              }
+              setMonth(value);
+            }}
+          >
+            <label>
+              Go to month
+              <input
+                name="month"
+                type="month"
+                min="0100-01"
+                max="9999-12"
+                pattern="[0-9]{4}-(0[1-9]|1[0-2])"
+                defaultValue={month}
+                required
+              />
+            </label>
+            <div className="button-row">
+              <button type="submit" className="outline-button">
+                Go
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => jump.current?.close()}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </dialog>
+        <div className="month-grid">
+          {weekdays.map((day) => (
+            <span
+              aria-hidden="true"
+              key={day}
+              className={"dow" + (day === "Sunday" ? " sun" : "")}
+            >
+              {day.slice(0, 3)}
+            </span>
+          ))}
+          {days.map((d, i) =>
+            d ? (
+              <DateCell
+                key={d}
+                date={d}
+                today={today}
+                selected={pinned}
+                progress={calendar.get(d)!}
+                state={state}
+                onDay={onDay}
+              />
+            ) : (
+              <span key={i} aria-hidden="true" />
+            ),
+          )}
+        </div>
+      </div>
+      <div className="wall-bottom">
+        <div className="legend">
+          {(["full", "partial", "flexible"] as const).map((mark) =>
+            mark === "flexible" && !counts.flexible ? null : (
+              <span key={mark}>
+                <Ink mark={mark} />
+                {counts[mark]} {mark === "flexible" ? "flexible-only" : mark}{" "}
+                {counts[mark] === 1 ? "day" : "days"}
+              </span>
+            ),
+          )}
+        </div>
+        <MonthIntention
+          key={month}
+          planner={planner}
+          month={month}
+          today={today}
+          onView={onView}
+        />
+      </div>
+    </section>
+  );
+}
+
+function MonthIntention({
+  planner,
+  month,
+  today,
   onView,
 }: {
   planner: Planner;
   month: string;
-  setMonth: (month: string) => void;
   today: string;
-  onDay: (date: string) => void;
   onView: (view: View) => void;
-}) {
-  const { state } = planner;
-  return (
-    <div className="month-page">
-      <header className="month-heading">
-        <p className="month-year">{month.slice(0, 4)}</p>
-        <h1>{monthLabel(month)}</h1>
-        <p className="calendar-label">Calendar</p>
-      </header>
-      <div className="month-navigation">
-        <button
-          className="text-button"
-          onClick={() => setMonth(changeMonth(month, -1))}
-          aria-label="Previous month"
-        >
-          {monthLabel(changeMonth(month, -1))}
-        </button>
-        <button
-          className="text-button"
-          onClick={() => setMonth(changeMonth(month, 1))}
-          aria-label="Next month"
-        >
-          {monthLabel(changeMonth(month, 1))}
-        </button>
-      </div>
-      <div
-        className="calendar"
-        aria-label={`${monthLabel(month)} ${month.slice(0, 4)}`}
-      >
-        <div className="weekday-row">
-          {[
-            "Sunday",
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday",
-          ].map((day, i) => (
-            <span
-              key={day}
-              aria-label={day}
-              className={i === 0 ? "sunday" : i === 6 ? "saturday" : ""}
-            >
-              {day[0]}
-            </span>
-          ))}
-        </div>
-        <div className="calendar-grid">
-          {monthDays(month).map((date, i) => {
-            if (!date)
-              return (
-                <span
-                  className="blank-day"
-                  key={`blank-${i}`}
-                  aria-hidden="true"
-                />
-              );
-            const rows = occurrencesForDate(state, date);
-            const done = rows.filter((r) => r.status === "done").length;
-            const isToday = date === today;
-            const weekday = parseDate(date).getDay();
-            return (
-              <button
-                key={date}
-                type="button"
-                className={`calendar-day ${weekday === 0 ? "sunday" : weekday === 6 ? "saturday" : ""} ${isToday ? "is-today" : ""}`}
-                onClick={() => onDay(date)}
-                aria-current={isToday ? "date" : undefined}
-                aria-label={`${shortDate(date)}, ${date.slice(0, 4)}${isToday ? ", today" : ""}${rows.length ? `, ${done} of ${rows.length} habits complete` : ""}`}
-              >
-                <span className="day-number">
-                  {Number(date.slice(-2))}
-                  {isToday ? <Circle /> : null}
-                </span>
-                {done > 0 ? (
-                  <span
-                    className="calendar-check"
-                    title={`${done} habits complete`}
-                  >
-                    <Check />
-                  </span>
-                ) : null}
-                {isToday ? <span className="today-word">today</span> : null}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <p className="calendar-invitation">Choose a day to see your habits.</p>
-      <MonthIntention key={month} planner={planner} month={month} today={today} onView={onView} />
-      <Nav view="month" onView={onView} />
-      <div className="calendar-jump">
-        <button
-          className="text-button"
-          onClick={() => {
-            setMonth(today.slice(0, 7));
-            onDay(today);
-          }}
-        >
-          Today
-        </button>
-        <label>
-          Go to month{" "}
-          <input
-            type="month"
-            aria-label="Go to month"
-            value={month}
-            onChange={(e) => {
-              if (/^\d{4}-\d{2}$/.test(e.target.value))
-                setMonth(e.target.value);
-            }}
-          />
-        </label>
-      </div>
-    </div>
-  );
-}
-
-function MonthIntention({ planner, month, today, onView }: {
-  planner: Planner; month: string; today: string; onView: (view: View) => void;
 }) {
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
   const intention = planner.state.intentions[month]?.trim();
   const prior = previousIntention(planner.state, month);
-  const needsReview = !intention && planner.state.profile.onboarded &&
-    month === today.slice(0, 7) && !planner.state.profile.reviewedMonths?.includes(month);
-  return <section className="month-intention" aria-label="This month's intention">
-    <p>This month</p>
-    {intention ? <button className="intention-value text-button" onClick={() => onView("reflection")}>{intention}</button> :
-      needsReview ? <>
-        <p className="fine-print">A new month. Keep an earlier intention, write one, or leave it open.</p>
-        {prior ? <p className="fine-print">Your last intention: {prior}</p> : null}
-        {writing ? <form className="inline-form" onSubmit={(event) => {
-          event.preventDefault();
-          if (draft.trim()) planner.update((state) => reviewMonth(state, month, "write", draft));
-        }}>
-          <label>Your intention<input autoFocus required maxLength={120} value={draft} onChange={(event) => setDraft(event.target.value)} /></label>
-          <button className="outline-button" type="submit">Save intention</button>
-        </form> : null}
-        <div className="button-row">
-          {prior ? <button className="text-button" onClick={() => planner.update((state) => reviewMonth(state, month, "keep"))}>Keep this intention</button> : null}
-          {!writing ? <button className="text-button" onClick={() => setWriting(true)}>Write a new one</button> : null}
-          <button className="text-button" onClick={() => planner.update((state) => reviewMonth(state, month, "skip"))}>Skip for now</button>
+  const needsReview =
+    !intention &&
+    planner.state.profile.onboarded &&
+    month === today.slice(0, 7) &&
+    !planner.state.profile.reviewedMonths?.includes(month);
+  return (
+    <section className="month-intention" aria-label="This month's intention">
+      <p>This month</p>
+      {intention ? (
+        <button
+          className="intention-value text-button"
+          onClick={() => onView("reflection")}
+        >
+          {intention}
+        </button>
+      ) : needsReview ? (
+        <>
+          <p className="fine-print">
+            A new month. Keep an earlier intention, write one, or leave it open.
+          </p>
+          {prior ? (
+            <p className="fine-print">Your last intention: {prior}</p>
+          ) : null}
+          {writing ? (
+            <form
+              className="inline-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (draft.trim())
+                  planner.update((state) =>
+                    reviewMonth(state, month, "write", draft),
+                  );
+              }}
+            >
+              <label>
+                Your intention
+                <input
+                  autoFocus
+                  required
+                  maxLength={120}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              </label>
+              <button className="outline-button" type="submit">
+                Save intention
+              </button>
+            </form>
+          ) : null}
+          <div className="button-row">
+            {prior ? (
+              <button
+                className="text-button"
+                onClick={() =>
+                  planner.update((state) => reviewMonth(state, month, "keep"))
+                }
+              >
+                Keep this intention
+              </button>
+            ) : null}
+            {!writing ? (
+              <button className="text-button" onClick={() => setWriting(true)}>
+                Write a new one
+              </button>
+            ) : null}
+            <button
+              className="text-button"
+              onClick={() =>
+                planner.update((state) => reviewMonth(state, month, "skip"))
+              }
+            >
+              Skip for now
+            </button>
+          </div>
+        </>
+      ) : (
+        <button
+          className="intention-value text-button"
+          onClick={() => onView("reflection")}
+        >
+          Add an intention, if you like
+        </button>
+      )}
+    </section>
+  );
+}
+
+type Row = Pick<
+  Occurrence,
+  "id" | "title" | "status" | "smallVersion" | "cue" | "goalId" | "habitId"
+> & {
+  weekly?: ReturnType<typeof weeklyProgressForDate>[number];
+  source?: Occurrence;
+  milestone?: boolean;
+};
+type Change = { row: Row; next: Completion; finish: boolean; count: string };
+
+function saveRow(
+  draft: PlannerState,
+  date: string,
+  row: Row,
+  status: Completion,
+) {
+  if (row.milestone) {
+    const target = draft.milestones.find((m) => m.id === row.id);
+    if (target) target.done = status === "done";
+  } else if (row.weekly) {
+    setWeeklyOccurrence(draft, date, row.weekly.habit.id, status);
+  } else {
+    setOccurrence(draft, date, row.id, status);
+  }
+}
+
+function DayRow({
+  row,
+  planner,
+  edit,
+  change,
+  onGoal,
+  retry,
+  animate,
+}: {
+  row: Row;
+  planner: Planner;
+  edit: boolean;
+  change: (r: Row, status: Completion) => void;
+  onGoal: (id: string) => void;
+  retry: boolean;
+  animate: boolean;
+}) {
+  const { state } = planner;
+  const full = row.status === "done",
+    small = row.status === "small";
+  const goal = state.goals.find((g) => g.id === row.goalId);
+  const original = edit && state.habits.find((h) => h.id === row.habitId);
+  const habit =
+    original &&
+    managedHabits(state).find(
+      (h) => (h.seriesId ?? h.id) === (original.seriesId ?? original.id),
+    );
+  const imported = row.source?.notionPageId ? row.source : undefined;
+  const sync =
+    imported &&
+    (!planner.connections.notion ||
+    !matchesNotionTracker(planner.notionTrackerLink, imported)
+      ? "paused"
+      : imported.notionSync);
+  const week = row.weekly;
+  return (
+    <li className={"day-item" + (animate ? " drawing" : "")}>
+      <div className="line-one">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={small ? "mixed" : full}
+          className="tick-line"
+          onClick={() => change(row, full ? "todo" : "done")}
+        >
+          <span className="tick-box" aria-hidden="true">
+            <Ink mark={full ? "full" : small ? "partial" : "blank"} />
+          </span>
+          <span>{row.title}</span>
+        </button>
+        {edit && habit && !imported && (
+          <HabitMenu planner={planner} habit={habit} />
+        )}
+      </div>
+      {row.cue && <div className="subline cue">{row.cue}</div>}
+      {(goal || row.smallVersion) && (
+        <div className="subline row-context">
+          {goal && (
+            <button
+              className="text-button goal-context"
+              onClick={() => onGoal(goal.id)}
+            >
+              {goal.title}
+            </button>
+          )}
+          {goal && row.smallVersion && <span aria-hidden="true">·</span>}
+          {row.smallVersion && (
+            <button
+              className="text-button small-action"
+              title={
+                full
+                  ? "Replace full completion with a smaller entry"
+                  : undefined
+              }
+              aria-pressed={small}
+              onClick={() => change(row, small ? "todo" : "small")}
+            >
+              {small ? "Undo " : full ? "Switch to " : "Log "}
+              {row.smallVersion}
+            </button>
+          )}
         </div>
-      </> : <button className="intention-value text-button" onClick={() => onView("reflection")}>Add an intention, if you like</button>}
-  </section>;
+      )}
+      {week && (
+        <div className="subline details-line">
+          {week.done} of {week.target} days
+          {week.dates.length > 0
+            ? " · " + week.dates.map(shortDate).join(", ")
+            : ""}
+          {week.small > 0 && (
+            <div>
+              {week.small} smaller · {week.smallDates.map(shortDate).join(", ")}
+            </div>
+          )}
+        </div>
+      )}
+      {imported && (
+        <>
+          {(edit || sync === "pending" || sync === "error") && (
+            <div className="subline details-line">
+              {sync === "error" ? (
+                <>
+                  <span>{imported.notionError || "Notion update failed."}</span>{" "}
+                  <button
+                    className="text-button"
+                    onClick={() => planner.syncNotion()}
+                  >
+                    Retry Notion
+                  </button>
+                </>
+              ) : sync === "paused" ? (
+                "Notion sync paused · Check the tracker in Setup"
+              ) : sync === "synced" ? (
+                "Synced with Notion"
+              ) : sync === "pending" ? (
+                "Waiting for Notion"
+              ) : (
+                "Imported from Notion"
+              )}
+            </div>
+          )}
+          {edit && <ImportedHabitOptions row={imported} planner={planner} />}
+        </>
+      )}
+      {retry && (
+        <div className="subline details-line" role="alert">
+          {planner.saveStatus}{" "}
+          <button className="text-button" onClick={planner.retrySave}>
+            Retry
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function returnLine(state: PlannerState, date: string, rows: Row[]) {
+  if (dayProgress(state, date).mark !== "blank") return null;
+  const yesterday = addDays(date, -1);
+  const prev = dayProgress(state, yesterday);
+  if (!prev.total || prev.mark !== "blank") return null;
+  for (const row of rows)
+    if (row.goalId) {
+      const goal = state.goals.find((g) => g.id === row.goalId);
+      if (!goal) continue;
+      const count = periodProgress(
+        state,
+        date.slice(0, 7) + "-01",
+        yesterday,
+        row.goalId,
+      ).dates.length;
+      if (count)
+        return (
+          goal.title +
+          " · " +
+          count +
+          (count === 1 ? " day" : " days") +
+          " this month"
+        );
+    }
+  return null;
 }
 
 export function DayView({
@@ -200,344 +560,382 @@ export function DayView({
   setDate,
   today,
   onView,
+  onGoal,
+}: CalendarProps & {
+  date: string;
+  setDate: (date: string) => void;
+  onGoal: (id: string) => void;
+}) {
+  const { state, update } = planner;
+  const [editing, setEditing] = useState(false);
+  const [notes, setNotes] = useState(false);
+  const [last, setLast] = useState<Change>();
+  const [touched, setTouched] = useState<string[]>([]);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const start = weekStart(date);
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  const weekMap = progressForDates(state, dates);
+  const progress = weekMap.get(date)!;
+  const weekly = weeklyProgressForDate(state, date);
+  const fixed: Row[] = progress.rows.map((o) => ({ ...o, source: o }));
+  const flex: Row[] = weekly.map((w) => ({
+    ...w.habit,
+    habitId: w.habit.id,
+    weekly: w,
+    status: w.todayStatus,
+  }));
+  for (const o of occurrencesForDate(state, date)) {
+    if (
+      isFlexibleWeeklyOccurrence(o) &&
+      !weekly.some((w) => w.habit.id === o.habitId)
+    )
+      flex.push({ ...o, source: o });
+  }
+  const milestones: Row[] = state.milestones
+    .filter((m) => m.targetDate === date)
+    .map((m) => ({ ...m, milestone: true, status: m.done ? "done" : "todo" }));
+  const ids = photoIdsForDate(state, date);
+  const hasPhotos = ids.length > 0;
+  const dateObj = parseDate(date);
+  const dayName = weekdays[dateObj.getDay()];
+
+  const showNotes = notes || !hasPhotos;
+  const count = (p: ReturnType<typeof dayProgress>) =>
+    p.total
+      ? p.done +
+        " of " +
+        p.total +
+        " done" +
+        (p.small ? " · " + p.small + " smaller" : "")
+      : flex.length
+        ? "No fixed habits"
+        : "No habits scheduled";
+  const past =
+    date === today ? returnLine(state, date, [...fixed, ...flex]) : null;
+  const hasEditableRows = fixed.length + flex.length > 0;
+  const change = (row: Row, next: Completion) => {
+    let finish = false,
+      message = "";
+    const ok = update((draft) => {
+      saveRow(draft, date, row, next);
+      const after = dayProgress(draft, date);
+      finish = progress.mark !== "full" && after.mark === "full";
+      message = row.weekly
+        ? (() => {
+            const w = weeklyProgressForDate(draft, date).find(
+              (w) => w.habit.id === row.habitId,
+            );
+            return w
+              ? w.done + " of " + w.target + " days, " + w.small + " smaller"
+              : "";
+          })()
+        : row.milestone
+          ? ""
+          : count(after);
+      if (hasPhotos && !draft.dailyPhotoIds[date])
+        draft.dailyPhotoIds[date] = ids;
+    });
+    if (ok) {
+      setLast({ row, next, finish, count: message });
+      setTouched((array) => [...new Set([...array, row.id])]);
+    }
+  };
+  useEffect(() => {
+    if (!last) return;
+    const timer = window.setTimeout(() => setLast(undefined), 6500);
+    return () => window.clearTimeout(timer);
+  }, [last]);
+  useEffect(() => {
+    if (
+      planner.saveStatus.startsWith("Saved") &&
+      !planner.saveFailed &&
+      !planner.saveStatus.includes("pending")
+    )
+      setTouched([]);
+  }, [planner.saveStatus, planner.saveFailed]);
+  const current =
+    last &&
+    [...fixed, ...flex, ...milestones].find(
+      (r) => r.id === last.row.id && r.status === last.next,
+    );
+  const recent = current ? last : undefined;
+  const undo = () => {
+    if (!recent || !current) return;
+    if (update((draft) => saveRow(draft, date, current, recent.row.status)))
+      setLast(undefined);
+  };
+  const list = (rows: Row[]) => (
+    <ul className="journal-list">
+      {rows.map((row) => (
+        <DayRow
+          key={row.id}
+          row={row}
+          planner={planner}
+          edit={editing}
+          change={change}
+          onGoal={onGoal}
+          retry={
+            planner.saveFailed && !planner.conflict && touched.includes(row.id)
+          }
+          animate={current?.id === row.id}
+        />
+      ))}
+    </ul>
+  );
+  const guestCloud =
+    !planner.user &&
+    planner.cloudConfigured &&
+    !state.habits.length &&
+    !Object.keys(state.occurrences).length;
+  const openNotes = () => {
+    if (hasPhotos && notes) {
+      setNotes(false);
+      return;
+    }
+    setNotes(true);
+    requestAnimationFrame(() => {
+      noteField.current?.focus({ preventScroll: true });
+      noteField.current?.scrollIntoView({ block: "nearest" });
+    });
+  };
+  return (
+    <div className={"journal" + (!hasPhotos ? " without-photos" : "")}>
+      <section className="journal-copy">
+        <div className="date-bar">
+          <h1
+            aria-label={
+              dayName + ", " + shortDate(date) + ", " + date.slice(0, 4)
+            }
+            className={"day-head day-" + dayName.length} data-weekday={dateObj.getDay()}
+          >
+            <span className="big-day">{dateObj.getDate()}</span>
+            <span className="day-type">
+              <strong>{dayName}</strong>
+              <span>
+                {monthLabel(date.slice(0, 7))} {date.slice(0, 4)}
+              </span>
+            </span>
+          </h1>
+          <PageArrows unit="day" onMove={(n) => setDate(addDays(date, n))} />
+        </div>
+        <div className="week" role="group" aria-label="Week of selected date">
+          {dates.map((d) => (
+            <DateCell
+              progress={weekMap.get(d)!}
+              key={d}
+              date={d}
+              selected={date}
+              state={state}
+              today={today}
+              onDay={setDate}
+              week
+              finish={d === date && recent?.finish}
+            />
+          ))}
+        </div>
+        <div className="journal-info">
+          <span>{count(progress)}</span>
+          {hasEditableRows && (
+            <button
+              className="text-button"
+              aria-pressed={editing}
+              onClick={() => setEditing(!editing)}
+            >
+              {editing ? "Done editing" : "Edit"}
+            </button>
+          )}
+        </div>
+        {guestCloud && (
+          <div className="cloud-invite">
+            <p>
+              This browser’s calendar is empty. Sign in to open a saved
+              calendar.
+            </p>
+            <SignInButton planner={planner} label="Sign in with GitHub" />
+          </div>
+        )}
+        {list(fixed)}
+        {flex.length > 0 && (
+          <section>
+            <h2>Any day this week</h2>
+            {list(flex)}
+          </section>
+        )}
+        {milestones.length > 0 && (
+          <section>
+            <h2>Milestones</h2>
+            {list(milestones)}
+          </section>
+        )}
+        <div className="journal-actions">
+          <AddHabit planner={planner} />
+          <button
+            className="text-button"
+            aria-expanded={showNotes}
+            aria-controls="day-notes"
+            onClick={openNotes}
+          >
+            {notes && hasPhotos ? "Close notes" : "Notes"}{" "}
+            {state.notes[date]?.trim() ? " · " : ""}
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+        {past && <p className="evidence">{past}</p>}
+        {editing && (
+          <button
+            className="text-button manage-all"
+            onClick={() => onView("goals")}
+          >
+            Manage all habits →
+          </button>
+        )}
+      </section>
+      {hasPhotos && (
+        <DayPhotos planner={planner} date={date} ids={ids} onView={onView} />
+      )}
+      <section className="page-note" hidden={!showNotes}>
+        <label htmlFor="day-notes">
+          Notes for {date === today ? "today" : shortDate(date)}
+        </label>
+        <textarea
+          id="day-notes"
+          ref={noteField}
+          value={state.notes[date] || ""}
+          maxLength={20000}
+          onChange={(e) =>
+            update((d) => {
+              d.notes[date] = e.target.value;
+            })
+          }
+          rows={5}
+        />
+      </section>
+      <div
+        className="ink-announcement visually-hidden"
+        role="status"
+        aria-atomic="true"
+      >
+        {recent &&
+          recent.row.title +
+            ", " +
+            (recent.next === "small"
+              ? "smaller version logged"
+              : recent.next === "done"
+                ? "complete"
+                : "unchecked") +
+            ". " +
+            recent.count +
+            (recent.finish ? ". " + shortDate(date) + " is complete" : "")}
+      </div>
+      {recent && !planner.notice && !planner.saveFailed && (
+        <div className="undo-slip">
+          <span>
+            {recent.finish
+              ? shortDate(date) + " is complete"
+              : recent.next === "small"
+                ? "Logged " + recent.row.smallVersion
+                : recent.next === "done"
+                  ? "Checked " + recent.row.title
+                  : "Undid " + recent.row.title}
+          </span>
+          <button className="text-button" onClick={undo}>
+            Undo
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DayPhotos({
+  planner,
+  date,
+  ids,
+  onView,
 }: {
   planner: Planner;
   date: string;
-  setDate: (date: string) => void;
-  today: string;
+  ids: string[];
   onView: (view: View) => void;
 }) {
   const { state, update } = planner;
-  const weekly = weeklyProgressForDate(state, date);
-  const rows = occurrencesForDate(state, date).filter((row) =>
-    !isFlexibleWeeklyOccurrence(row) || !weekly.some((progress) => progress.habit.id === row.habitId));
+  const selected = ids.flatMap((id) =>
+    state.photos.filter((photo) => photo.id === id),
+  );
   const [swapping, setSwapping] = useState(false);
-  const ids = photoIdsForDate(state, date);
-  const selected = ids
-    .map((id) => state.photos.find((p) => p.id === id))
-    .filter((p) => !!p);
-  const pinned = state.dailyPhotoIds[date];
-  const photoKey = ids.join("|");
-  useEffect(() => {
-    if (!pinned && ids.length)
-      update((d) => {
-        if (!d.dailyPhotoIds[date]) d.dailyPhotoIds[date] = ids;
-      });
-  }, [date, pinned, photoKey, update]);
-  useEffect(() => {
-    setSwapping(false);
-  }, [date]);
-  const fullDate = parseDate(date);
-  const done = rows.filter((r) => r.status === "done").length;
-  const small = rows.filter((r) => r.status === "small").length;
-  const emptyBrowserCalendar = !planner.user && planner.cloudConfigured &&
-    !state.habits.length && !Object.keys(state.occurrences).length;
-  const groups = (
-    [
-      ["daily", "Daily habits"],
-      ["weekly", "This week"],
-      ["monthly", "This month"],
-    ] as const
-  ).map(([frequency, label]) => ({
-    frequency,
-    label,
-    rows: rows.filter((r) => r.frequency === frequency),
-  }));
   return (
-    <div className="daily-page">
-      <header className="date-heading">
-        <p className="eyebrow">{date.slice(0, 4)}</p>
-        <h1>
-          {fullDate.toLocaleDateString("en-US", { weekday: "long" })},{" "}
-          {fullDate.toLocaleDateString("en-US", { month: "long" })}{" "}
-          <span className="date-number">
-            {Number(date.slice(-2))}
-            {date === today ? <Circle /> : null}
+    <aside className="journal-photos" aria-label="Your daily inspiration">
+      <button
+        type="button"
+        className={"picture-page pictures-" + selected.length}
+        aria-label="Change photos"
+        aria-expanded={swapping}
+        onClick={() => setSwapping(!swapping)}
+      >
+        {selected.map((p) => (
+          <span className="frame" key={p.id}>
+            <PhotoImage photo={p} src={planner.photoUrl(p)} fillFrame />
           </span>
-        </h1>
-      </header>
-      <div className="day-navigation">
-        <button
-          className="text-button"
-          onClick={() => setDate(addDays(date, -1))}
-        >
-          {shortDate(addDays(date, -1))}
-        </button>
-        {date !== today ? (
-          <button
-            className="text-button go-today"
-            onClick={() => setDate(today)}
-          >
-            Today
-          </button>
-        ) : (
-          <span className="today-label">today</span>
-        )}
-        <button
-          className="text-button"
-          onClick={() => setDate(addDays(date, 1))}
-        >
-          {shortDate(addDays(date, 1))}
-        </button>
-      </div>
-      <div className="daily-content">
-        <div className="daily-writing">
-          <p className="day-progress" aria-live="polite">
-            {rows.length ? `${done} of ${rows.length} scheduled habits complete` : weekly.length ? "Choose the days that work this week." : emptyBrowserCalendar ? "You’re viewing your browser-only calendar." : "No habits scheduled for this date."}
-            {small
-              ? ` · ${small} smaller ${small === 1 ? "version" : "versions"}`
-              : ""}
+        ))}
+        <span className="change-pictures">
+          {swapping ? "Done choosing" : "Change photos"}
+        </span>
+      </button>
+      {swapping && (
+        <div className="photo-picker">
+          <div className="button-row">
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onView("vision")}
+            >
+              Organize photos
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setSwapping(false)}
+            >
+              Done choosing
+            </button>
+          </div>
+          <p className="fine-print">
+            Choose up to {state.profile.photoCount} photos. Keep at least two
+            when available.
           </p>
-          {!rows.length && !weekly.length ? (
-            <Empty>
-              {emptyBrowserCalendar ? <>
-                <p>Looking for your saved habits?</p>
-                <p>Sign in with the same account to open your cloud calendar, including its habits, photos, and progress.</p>
-                <div className="empty-calendar-actions">
-                  <SignInButton planner={planner} label="Sign in with GitHub" />
-                  <button className="text-button" onClick={() => onView("goals")}>
-                    Add habits to this browser
-                  </button>
-                </div>
-                <p className="browser-calendar-note">You can also track here without an account.</p>
-              </> : <>
-                <p>A little room in your day.</p>
-                <p>No habits are scheduled for this date.</p>
+          <div className="photo-picker-grid">
+            {state.photos.map((photo) => (
               <button
-                className="outline-button"
-                onClick={() => onView("goals")}
+                type="button"
+                key={photo.id}
+                className={
+                  "photo-choice" + (ids.includes(photo.id) ? " selected" : "")
+                }
+                aria-pressed={ids.includes(photo.id)}
+                disabled={
+                  ids.includes(photo.id) &&
+                  ids.length <= Math.min(2, state.photos.length)
+                }
+                aria-label={
+                  (ids.includes(photo.id) ? "Remove " : "Choose ") +
+                  (photo.alt || "photo")
+                }
+                onClick={() =>
+                  update((d) => {
+                    d.dailyPhotoIds[date] = ids.includes(photo.id)
+                      ? ids.filter((id) => id !== photo.id)
+                      : [...ids.slice(-(d.profile.photoCount - 1)), photo.id];
+                  })
+                }
               >
-                Choose your habits
+                <PhotoImage photo={photo} src={planner.photoUrl(photo)} />
+                {ids.includes(photo.id) && <span aria-hidden="true">✓</span>}
               </button>
-              </>}
-            </Empty>
-          ) : (
-            groups
-              .filter((g) => g.rows.length)
-              .map((group) => (
-                <section className="habit-section" key={group.frequency}>
-                  <h2>{group.label}</h2>
-                  <ul className="habits">
-                    {group.rows.map((row) => (
-                      <li key={row.id}>
-                        <div className="habit-main">
-                          <label className="habit-label">
-                            <input
-                              type="checkbox"
-                              checked={row.status === "done"}
-                              onChange={() =>
-                                update((d) =>
-                                  setOccurrence(
-                                    d,
-                                    date,
-                                    row.id,
-                                    row.status === "done" ? "todo" : "done",
-                                  ),
-                                )
-                              }
-                            />
-                            <span className="drawn-checkbox" aria-hidden="true">
-                              {row.status === "done" ? (
-                                <Check />
-                              ) : row.status === "small" ? (
-                                <span className="small-mark">·</span>
-                              ) : null}
-                            </span>
-                            <span>{row.title}</span>
-                          </label>
-                          {row.notionPageId ? (
-                            <span
-                              className={`row-sync ${row.notionSync === "error" ? "error-text" : ""}`}
-                              title={!planner.connections.notion || !matchesNotionTracker(planner.notionTrackerLink, row)
-                                ? "Add the tracker link, connect Notion, and import that tracker in Setup to sync this task."
-                                : row.notionError || "Connected to Notion"}
-                            >
-                              {!planner.connections.notion || !matchesNotionTracker(planner.notionTrackerLink, row)
-                                ? "Notion: paused"
-                                : row.notionSync === "pending"
-                                ? "Notion: waiting"
-                                : row.notionSync === "error"
-                                  ? "Notion: retry needed"
-                                  : row.notionSync === "synced"
-                                    ? "✓ Notion"
-                                    : ""}
-                            </span>
-                          ) : null}
-                        </div>
-                        {row.cue ? <p className="fine-print">{row.cue}</p> : null}
-                        {row.smallVersion ? (
-                          <details
-                            className="small-version"
-                            open={row.status === "small" || undefined}
-                          >
-                            <summary>
-                              {row.status === "small"
-                                ? "Smaller version complete"
-                                : "A smaller version"}
-                            </summary>
-                            <p>{row.smallVersion}</p>
-                            <button
-                              className="text-button"
-                              onClick={() =>
-                                update((d) =>
-                                  setOccurrence(
-                                    d,
-                                    date,
-                                    row.id,
-                                    row.status === "small" ? "todo" : "small",
-                                  ),
-                                )
-                              }
-                            >
-                              {row.status === "small"
-                                ? "Undo smaller version"
-                                : "Mark smaller version complete"}
-                            </button>
-                            {row.notionPageId ? (
-                              <p className="fine-print">
-                                Recorded here as partial progress. When syncing
-                                is active, the full Notion task is left unchecked.
-                              </p>
-                            ) : null}
-                          </details>
-                        ) : null}
-                        {row.notionPageId ? (
-                          <ImportedHabitOptions
-                            key={row.id}
-                            planner={planner}
-                            row={row}
-                          />
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))
-          )}
-          {weekly.length ? <section className="habit-section" aria-label="Flexible weekly habits">
-            <h2>Any day this week</h2>
-            <p className="fine-print">Sunday–Saturday. Each checked day counts once.</p>
-            <ul className="habits">
-              {weekly.map((progress) => <li key={progress.habit.id}>
-                <label className="habit-label">
-                  <input type="checkbox" checked={progress.todayStatus === "done"}
-                    aria-label={`Log ${progress.habit.title} for ${shortDate(date)}`}
-                    onChange={() => update((draft) => setWeeklyOccurrence(draft, date, progress.habit.id, progress.todayStatus === "done" ? "todo" : "done"))} />
-                  <span className="drawn-checkbox" aria-hidden="true">{progress.todayStatus === "done" ? <Check /> : progress.todayStatus === "small" ? <span className="small-mark">·</span> : null}</span>
-                  <span>{progress.habit.title}</span>
-                </label>
-                <p className="fine-print" aria-live="polite">{progress.done} / {progress.target} days this week{progress.done >= progress.target ? " · Weekly target met" : ""}{progress.small ? ` · ${progress.small} smaller ${progress.small === 1 ? "version" : "versions"}` : ""}</p>
-                {progress.habit.cue ? <p className="fine-print">{progress.habit.cue}</p> : null}
-                {progress.dates.length ? <p className="fine-print">Recorded: {progress.dates.map(shortDate).join(", ")}</p> : null}
-                {progress.habit.smallVersion ? <details className="small-version" open={progress.todayStatus === "small" || undefined}>
-                  <summary>{progress.todayStatus === "small" ? "Smaller version complete for this day" : "A smaller version"}</summary>
-                  <p>{progress.habit.smallVersion}</p>
-                  <button className="text-button" onClick={() => update((draft) => setWeeklyOccurrence(draft, date, progress.habit.id, progress.todayStatus === "small" ? "todo" : "small"))}>{progress.todayStatus === "small" ? "Undo smaller version" : "Record smaller version for this day"}</button>
-                  <p className="fine-print">Partial progress is saved separately from your weekly target.</p>
-                </details> : null}
-              </li>)}
-            </ul>
-          </section> : null}
-          {state.milestones.some((milestone) => milestone.targetDate === date) ? <section className="habit-section">
-            <h2>Milestones for this day</h2>
-            <ul className="habits">{state.milestones.filter((milestone) => milestone.targetDate === date).map((milestone) => <li key={milestone.id}>
-              <label className="habit-label"><input type="checkbox" checked={milestone.done} onChange={() => update((draft) => {
-                const target = draft.milestones.find((item) => item.id === milestone.id);
-                if (target) target.done = !target.done;
-              })} /><span className="drawn-checkbox" aria-hidden="true">{milestone.done ? <Check /> : null}</span><span>{milestone.title}</span></label>
-            </li>)}</ul>
-          </section> : null}
-          <section className="daily-notes">
-            <label htmlFor="day-notes">
-              Notes for {date === today ? "today" : "this day"}
-            </label>
-            <textarea
-              id="day-notes"
-              value={state.notes[date] || ""}
-              onChange={(e) =>
-                update((d) => {
-                  d.notes[date] = e.target.value;
-                })
-              }
-              placeholder="A thought to keep…"
-              rows={3}
-            />
-          </section>
+            ))}
+          </div>
         </div>
-        <aside className="daily-photos" aria-label="Your daily inspiration">
-          {selected.length ? (
-            <>
-              <div className={`daily-gallery photo-count-${selected.length}`}>
-                {selected.map((photo) => (
-                  <PhotoImage
-                    key={photo.id}
-                    photo={photo}
-                    src={planner.photoUrl(photo)}
-                  />
-                ))}
-              </div>
-              <button
-                className="text-button photo-edit"
-                onClick={() => setSwapping(!swapping)}
-                aria-expanded={swapping}
-              >
-                {swapping ? "Done choosing" : "Change photos"}
-              </button>
-            </>
-          ) : (
-            <Empty>
-              <p>Add a few photos that feel like the life you’re building.</p>
-              <button
-                className="outline-button"
-                onClick={() => onView("vision")}
-              >
-                Add your images
-              </button>
-            </Empty>
-          )}
-          {swapping ? (
-            <div className="photo-picker">
-              <p className="fine-print">
-                Choose up to {state.profile.photoCount} photos for this day.
-                Keep at least two when available.
-              </p>
-              <div className="photo-picker-grid">
-                {state.photos.map((photo) => (
-                  <button
-                    type="button"
-                    key={photo.id}
-                    className={`photo-choice ${ids.includes(photo.id) ? "selected" : ""}`}
-                    aria-pressed={ids.includes(photo.id)}
-                    disabled={
-                      ids.includes(photo.id) &&
-                      ids.length <= Math.min(2, state.photos.length)
-                    }
-                    aria-label={`${ids.includes(photo.id) ? "Remove" : "Choose"} ${photo.alt || "photo"}`}
-                    onClick={() =>
-                      update((d) => {
-                        const current = d.dailyPhotoIds[date] || ids;
-                        d.dailyPhotoIds[date] = current.includes(photo.id)
-                          ? current.filter((id) => id !== photo.id)
-                          : [
-                              ...current.slice(-(d.profile.photoCount - 1)),
-                              photo.id,
-                            ];
-                      })
-                    }
-                  >
-                    <PhotoImage photo={photo} src={planner.photoUrl(photo)} />
-                    {ids.includes(photo.id) ? (
-                      <span aria-hidden="true">✓</span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </aside>
-      </div>
-      <Nav view="day" onView={onView} />
-    </div>
+      )}
+    </aside>
   );
 }
 

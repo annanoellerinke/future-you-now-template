@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Empty,
   GoalSelect,
-  Nav,
   PageHeading,
   PhotoImage,
   type Planner,
@@ -172,21 +171,16 @@ export function VisionView({
                       }
                     />
                   </label>
-                  <label>
-                    Original source link{" "}
-                    <span className="optional">optional</span>
-                    <input
-                      type="url"
-                      value={photo.sourceUrl || ""}
-                      placeholder="https://…"
-                      onChange={(e) =>
-                        planner.update((d) => {
-                          const p = d.photos.find((p) => p.id === photo.id);
-                          if (p) p.sourceUrl = e.target.value;
-                        })
-                      }
-                    />
-                  </label>
+                  <SourceLink
+                    key={photo.id}
+                    saved={photo.sourceUrl || ""}
+                    onSave={(url) =>
+                      planner.update((d) => {
+                        const p = d.photos.find((p) => p.id === photo.id);
+                        if (p) p.sourceUrl = url || undefined;
+                      })
+                    }
+                  />
                   <button
                     className="text-button"
                     onClick={() => {
@@ -322,7 +316,74 @@ export function VisionView({
           </>
         )}
       </section>
-      <Nav view="vision" onView={onView} />
     </div>
+  );
+}
+
+function SourceLink({
+  saved,
+  onSave,
+}: {
+  saved: string;
+  onSave: (url: string) => boolean;
+}) {
+  const [value, setValue] = useState(saved);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    setValue(saved);
+    setError(false);
+  }, [saved]);
+  const commit = () => {
+    const link = value.trim();
+    if (link === saved) {
+      setError(false);
+      return;
+    }
+    if (link) {
+      try {
+        const url = new URL(link);
+        if (
+          !link.startsWith("https://") ||
+          url.protocol !== "https:" ||
+          url.username ||
+          url.password
+        )
+          throw new Error();
+      } catch {
+        setError(true);
+        return;
+      }
+    }
+    setError(!onSave(link));
+  };
+  return (
+    <label>
+      Original source link (optional)
+      <input
+        type="url"
+        placeholder="https://example.com/photo"
+        maxLength={2000}
+        value={value}
+        aria-invalid={error}
+        aria-describedby="source-help"
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onChange={(e) => {
+          setValue(e.target.value);
+          setError(false);
+        }}
+      />
+      <span
+        id="source-help"
+        className={error ? "error-text" : "fine-print"}
+        role={error ? "alert" : undefined}
+      >
+        {error
+          ? "Use a full https link without a username or password. Your saved link is unchanged."
+          : "Example · https://example.com/photo"}
+      </span>
+    </label>
   );
 }
