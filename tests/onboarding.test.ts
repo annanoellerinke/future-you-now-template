@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOnboardingDraft, createOnboardingDraft, createDraftHabit, isOnboardingDraft, paletteErrors, safeReference, validateDraftStep } from '../src/lib/onboarding.ts';
+import { applyOnboardingDraft, createOnboardingDraft, createDraftHabit, defaultPalette, displayPalette, firstDraftDate, isOnboardingDraft, onboardingPreview, openingDate, paletteErrors, safeReference, validateDraftStep } from '../src/lib/onboarding.ts';
 import { emptyState, occurrencesForDate, setOccurrence } from '../src/lib/domain.ts';
 import { validateState } from '../src/lib/validate.ts';
 
@@ -18,7 +18,7 @@ test('confirmation carries approved schedules, start, colors and intention into 
   applyOnboardingDraft(s, d);
   assert.equal(s.profile.onboarded, true);
   assert.equal(s.profile.firstMonth, '2027-01');
-  assert.equal(s.profile.palette?.accent, '#10399B');
+  assert.equal(s.profile.palette?.accent, '#191815');
   assert.equal(s.profile.idealDay, d.day);
   assert.equal(s.intentions['2027-01'], d.intention);
   assert.equal(s.habits[0].cue, 'After coffee');
@@ -62,7 +62,7 @@ test('flexible days per week is distinct from assigned weekdays', () => {
   assert.match(validateDraftStep(d,'review').join(' '),/1–7/);
 });
 test('personal references and readable palette are validated before completion', () => {
-  assert.equal(safeReference('https://www.pinterest.com/anna/board','pinterest'),true);
+  assert.equal(safeReference('https://www.pinterest.com/example/board','pinterest'),true);
   assert.equal(safeReference('https://pin.it/abcd','pinterest'),true);
   assert.equal(safeReference('https://pinterest.com.attacker.example','pinterest'),false);
   assert.equal(safeReference('javascript:alert(1)','notion'),false);
@@ -264,4 +264,71 @@ test('switching away from monthly recurrence normalizes an irrelevant invalid mo
   d.habits[0].frequency='monthly'; d.habits[0].monthDay=0;
   assert.throws(()=>applyOnboardingDraft(s,d),/Choose a monthly date/);
   assert.deepEqual(s,emptyState());
+});
+
+test('the previous default displays as ink, while a custom palette survives draft and save', () => {
+  const previous = { accent: '#10399b', red: '#9e2423', ink: '#3E2A1E', paper: '#F5EDDF' };
+  const custom = { ...previous, paper: '#F6EEDE' };
+  assert.deepEqual(displayPalette(), defaultPalette);
+  assert.deepEqual(displayPalette(previous), defaultPalette);
+  assert.equal(previous.accent, '#10399b');
+  assert.deepEqual(displayPalette(custom), custom);
+  const d = draft();
+  d.palette = displayPalette(custom);
+  const s = emptyState();
+  applyOnboardingDraft(s, d);
+  assert.deepEqual(s.profile.palette, custom);
+  assert.deepEqual(paletteErrors(defaultPalette), []);
+});
+
+test('a single habit needs no goal, and a future weekday opens on its first scheduled day', () => {
+  const d = createOnboardingDraft('2028-01-01');
+  assert.match(validateDraftStep(d, 'save').join(' '), /habit or a goal/);
+  d.habits.push({ ...createDraftHabit(), title: 'Read every Friday', frequency: 'weekly', weekdays: [5] });
+  assert.deepEqual(validateDraftStep(d, 'save'), []);
+  assert.match(validateDraftStep(d, 'goals').join(' '), /one goal/);
+  assert.equal(firstDraftDate(d), '2028-01-07');
+  assert.equal(openingDate(d, '2027-12-01'), '2028-01-07');
+  assert.equal(openingDate(d, '2028-01-04'), '2028-01-04');
+  const s = emptyState();
+  const before = structuredClone(s);
+  const preview = onboardingPreview(s, d, '2027-12-01');
+  assert.deepEqual(s, before);
+  assert.equal(preview.habits[0].title, 'Read every Friday');
+  assert.deepEqual(preview.photos, []);
+  applyOnboardingDraft(s, d);
+  assert.equal(s.goals.length, 0);
+  assert.deepEqual(occurrencesForDate(validateState(s), preview.date), preview.habits);
+  d.habits[0].enabled = false;
+  assert.match(validateDraftStep(d, 'save').join(' '), /habit or a goal/);
+});
+
+test('a first-page preview uses the real schedule, flexible section and goal-based photos', () => {
+  const d = draft();
+  d.habits.push(
+    { ...createDraftHabit('energy'), title: 'Move a little', frequency: 'weekly', weekdays: [], weeklyTarget: 3 },
+    { ...createDraftHabit('energy'), title: 'Saturday hike', frequency: 'weekly', weekdays: [6] },
+  );
+  d.photoCount = 2;
+  d.photos = ['older', 'favorite', 'essay-photo'].map((id, i) => ({
+    id, src: 'data:image/jpeg;base64,YWJj', alt: id, favorite: i === 1, goalId: i === 2 ? 'essay' : undefined,
+  }));
+  const s = emptyState();
+  const preview = onboardingPreview(s, d, '2027-01-01');
+  assert.equal(preview.date, '2027-01-15');
+  assert.deepEqual(preview.photos.map(p => p.id), ['essay-photo', 'favorite']);
+  assert.deepEqual(preview.habits.map(h => h.title), ['Write for 15 minutes']);
+  assert.deepEqual(preview.flexible.map(w => w.target), [3]);
+  assert.deepEqual(s.photos, []);
+  applyOnboardingDraft(s, d);
+  assert.deepEqual(onboardingPreview(s, d, '2027-01-01'), preview);
+});
+
+test('unsent notes survive a reload and need confirmation before import or save', () => {
+  const d = draft();
+  d.step = 'assets'; d.intakeTab = 'text'; d.pendingNotes = 'Write one paragraph';
+  assert.equal(isOnboardingDraft(JSON.parse(JSON.stringify(d))), true);
+  assert.match(validateDraftStep(d, 'assets').join(' '), /add your notes/);
+  assert.match(validateDraftStep(d, 'save').join(' '), /add your notes/);
+  assert.equal(isOnboardingDraft({ ...d, pendingNotes: ['invalid'] }), false);
 });

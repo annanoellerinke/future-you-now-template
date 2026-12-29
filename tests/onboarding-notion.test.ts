@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, occurrencesForDate } from '../src/lib/domain.ts';
-import { applyOnboardingDraft, createDraftHabit, createOnboardingDraft, isOnboardingDraft, validateDraftStep } from '../src/lib/onboarding.ts';
+import { applyOnboardingDraft, createDraftHabit, createOnboardingDraft, isOnboardingDraft, onboardingPreview, validateDraftStep } from '../src/lib/onboarding.ts';
 import { currentNotionImport, isDraftNotionImport, selectedNotionOccurrences, stageNotionImport, type NotionImportOccurrence } from '../src/lib/onboarding-notion.ts';
 import { validateState } from '../src/lib/validate.ts';
 
@@ -201,4 +201,16 @@ test('batch ownership does not claim older imported tasks and allows newer Notio
   applyOnboardingDraft(state, first);
   assert.equal(state.occurrences[`notion:${pageId}`].status, 'done');
   assert.equal(state.goals.length, 1);
+});
+
+test('first page includes dated Notion entries without inventing recurrence or writing to the calendar', () => {
+  const d = draft([row({ date: '2026-12-18', done: true }), row({ pageId: anotherPageId, date: '2026-12-15' })]);
+  const s = emptyState();
+  const preview = onboardingPreview(s, d, '2026-12-01');
+  assert.equal(preview.date, '2026-12-18');
+  assert.equal(preview.habits.length, 1);
+  assert.equal(preview.habits[0].status, 'done');
+  assert.deepEqual(s.occurrences, {});
+  applyOnboardingDraft(s, d);
+  assert.deepEqual(occurrencesForDate(s, preview.date), preview.habits);
 });
