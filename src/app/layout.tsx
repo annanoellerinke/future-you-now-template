@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./planner.css";
 export const metadata: Metadata = {
   title: "Future You Now",
   description: "A little space for the life you are making.",

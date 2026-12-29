@@ -17,7 +17,12 @@ export const shortDate = (date: string) =>
   });
 export function Circle() {
   return (
-    <svg viewBox="0 0 89 86" aria-hidden="true" className="today-circle">
+    <svg
+      preserveAspectRatio="none"
+      viewBox="0 0 89 86"
+      aria-hidden="true"
+      className="today-circle"
+    >
       <path d="M69 7C43-1 11 11 7 37C2 66 26 81 51 77C75 74 87 53 82 31C79 17 70 8 56 6" />
       <path d="M61 4C35 0 10 15 8 39C6 64 25 79 49 79C72 77 86 57 84 37" />
     </svg>
@@ -26,39 +31,39 @@ export function Circle() {
 export function Check() {
   return (
     <svg viewBox="0 0 24 26" aria-hidden="true" className="checkmark">
-      <path d="M2 16l5 5L22 2" />
+      <path pathLength="1" d="M2 15Q5 17 8 21Q14 12 22 3" />
     </svg>
   );
 }
-export function Nav({
-  view,
-  onView,
+export function PageArrows({
+  unit,
+  onMove,
+  mobile = false,
 }: {
-  view: View;
-  onView: (view: View) => void;
+  unit: "day" | "month";
+  onMove: (amount: number) => void;
+  mobile?: boolean;
 }) {
   return (
-    <nav className="bottom-nav" aria-label="Your planner">
-      {(
-        [
-          ["month", "Month View"],
-          ["goals", "My Goals"],
-          ["reflection", "Monthly Reflection"],
-          ["vision", "Vision Board"],
-        ] as const
-      )
-        .filter(([v]) => v !== view)
-        .map(([v, label]) => (
-          <button
-            type="button"
-            className="outline-button"
-            key={v}
-            onClick={() => onView(v)}
-          >
-            {label}
-          </button>
-        ))}
-    </nav>
+    <div className={"page-arrows " + (mobile ? "mast-turn" : "page-turn")}>
+      {[-1, 1].map((n) => (
+        <button
+          className="text-button"
+          key={n}
+          aria-label={(n < 0 ? "Previous " : "Next ") + unit}
+          onClick={() => onMove(n)}
+        >
+          <svg aria-hidden="true" viewBox="0 0 32 18">
+            <path
+              d="M1 9H30M22 1Q24 6 30 9Q24 12 22 17"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.55"
+            />
+          </svg>
+        </button>
+      ))}
+    </div>
   );
 }
 export function PageHeading({
@@ -82,16 +87,29 @@ export function PhotoImage({
   photo,
   src,
   className = "",
+  fillFrame = false,
 }: {
   photo: Photo;
   src: string;
   className?: string;
+  fillFrame?: boolean;
 }) {
   const c = photo.crop;
   return (
     <div
-      className={`photo ${className}`}
-      style={c ? { aspectRatio: `${c.width}/${c.height}` } : undefined}
+      className={`photo ${className}${fillFrame && c && c.height > c.width * 1.48 ? " portrait" : ""}`}
+      style={
+        c
+          ? {
+              ...(fillFrame
+                ? {
+                    width: "max(100cqw, " + (100 * c.width) / c.height + "cqh)",
+                  }
+                : {}),
+              aspectRatio: `${c.width}/${c.height}`,
+            }
+          : undefined
+      }
     >
       {src ? (
         <img

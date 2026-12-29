@@ -90,6 +90,9 @@ const schema = z.object({
     .array(
       z.object({
         id,
+        seriesId: id.optional(),
+        pauses: z.array(z.object({ from: date, through: date })
+          .refine((period) => period.from <= period.through)).optional(),
         title: text,
         goalId: id.optional(),
         frequency,

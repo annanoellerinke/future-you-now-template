@@ -6,6 +6,7 @@ import { notionTrackerId } from "@/lib/notion-tracker";
 import { selectedNotionOccurrences } from "@/lib/onboarding-notion";
 import { Heading, Optional, paletteStyle, type OnboardingFlow } from "./shared";
 import type { Planner } from "../planner-ui";
+import { DailyPreview } from "./personalize";
 
 function validMonth(month: string) {
   try {
@@ -37,6 +38,33 @@ function dateLabel(
     ? ""
     : date.toLocaleDateString("en-US", options);
 }
+function StartDate({ flow }: { flow: OnboardingFlow }) {
+  const { draft } = flow;
+  return (
+    <label>
+      Start date
+      <input
+        type="date"
+        value={draft.startDate}
+        onChange={(e) =>
+          flow.setDraft((d) => {
+            d.startDate = e.target.value;
+            if (validDate(e.target.value)) {
+              d.month = e.target.value.slice(0, 7);
+              if (
+                d.milestone.enabled &&
+                (d.milestone.targetDate.slice(0, 7) !== d.month ||
+                  d.milestone.targetDate < d.startDate)
+              )
+                d.milestone.targetDate = lastDay(d.month);
+            }
+          })
+        }
+      />
+    </label>
+  );
+}
+
 export function MonthPreview({ flow }: { flow: OnboardingFlow }) {
   const { draft } = flow;
   const month = validMonth(draft.month)
@@ -52,17 +80,7 @@ export function MonthPreview({ flow }: { flow: OnboardingFlow }) {
         <span>Your first month</span>
       </div>
       <div className="ob-month-preview" style={paletteStyle(draft.palette)}>
-        <p className="ob-preview-year">{month.slice(0, 4)}</p>
-        <h3>{name}</h3>
-        <p className="ob-calendar-subtitle">Calendar</p>
-        <div className="ob-mini-month-navigation">
-          <span>
-            {dateLabel(`${changeMonth(month, -1)}-01`, { month: "long" })}
-          </span>
-          <span>
-            {dateLabel(`${changeMonth(month, 1)}-01`, { month: "long" })}
-          </span>
-        </div>
+        <h3>{name} <small>{month.slice(0, 4)}</small></h3>
         <div className="ob-mini-weekdays">
           {[
             "Sunday",
@@ -74,7 +92,7 @@ export function MonthPreview({ flow }: { flow: OnboardingFlow }) {
             "Saturday",
           ].map((day) => (
             <span aria-label={day} key={day}>
-              {day[0]}
+              {day.slice(0, 3)}
             </span>
           ))}
         </div>
@@ -178,27 +196,7 @@ export function MonthStep({ flow }: { flow: OnboardingFlow }) {
                 onChange={(e) => updateMonth(e.target.value)}
               />
             </label>
-            <label>
-              Start date
-              <input
-                type="date"
-                value={draft.startDate}
-                onChange={(e) =>
-                  flow.setDraft((d) => {
-                    d.startDate = e.target.value;
-                    if (validDate(e.target.value)) {
-                      d.month = e.target.value.slice(0, 7);
-                      if (
-                        d.milestone.enabled &&
-                        (d.milestone.targetDate.slice(0, 7) !== d.month ||
-                          d.milestone.targetDate < d.startDate)
-                      )
-                        d.milestone.targetDate = lastDay(d.month);
-                    }
-                  })
-                }
-              />
-            </label>
+            <StartDate flow={flow} />
           </div>
           <div className="ob-timezone-row">
             <span>
@@ -415,12 +413,11 @@ export function SaveStep({
     <>
       <Heading
         title="Your calendar is ready."
-        intro="Choose where to save your plan and how you’d like to track it."
+        intro="Choose where to save, then check your first page."
       />
       {flow.existingPlan ? (
         <p className="ob-existing-plan">
-          These new goals will be added to your existing calendar; your history
-          stays intact.
+          Your plan will be added to your existing calendar. Your history stays intact.
         </p>
       ) : null}
       <div
@@ -446,8 +443,7 @@ export function SaveStep({
             <span className="ob-save-card-title">This browser</span>
             <span className="ob-save-card-meta">No account needed</span>
             <span className="ob-save-card-description">
-              Your goals, habits, and photos stay in this browser on this
-              device.
+              Saved only in this browser on this device.
             </span>
             <span className="ob-help">
               Export a backup before clearing browser data.
@@ -476,8 +472,7 @@ export function SaveStep({
                 : "Free GitHub sign-in"}
             </span>
             <span className="ob-save-card-description">
-              Save your plan privately and open the same calendar on your phone
-              or computer.
+              Open the same private calendar on your phone or computer.
             </span>
             <span className="ob-help">
               {localReview
@@ -539,26 +534,25 @@ export function SaveStep({
         </div>
       </section> : null}
       <section className="ob-final-summary">
-        <h2>Your first month</h2>
-        <p>
-          {dateLabel(`${draft.month}-01`, { month: "long", year: "numeric" })} ·
-          Starting {dateLabel(draft.startDate)}
-        </p>
-        <p>
-          {goalCount} {goalCount === 1 ? "goal" : "goals"} · {habitCount}{" "}
-          {habitCount === 1 ? "habit" : "habits"} · {draft.photoCount} photos
-          per day
-        </p>
-        {importedCount ? <p>{importedCount} dated Notion {importedCount === 1 ? "entry" : "entries"}</p> : null}
-        {draft.photos.length < draft.photoCount ? (
-          <p className="ob-help">
-            {draft.photos.length
-              ? draft.photos.length === 1
-                ? "Your photo will appear; add more whenever you’re ready."
-                : "Your current photos will appear; add more whenever you’re ready."
-              : "Your calendar will begin without photos. You can add them anytime."}
+        <div>
+          <h2>Your first page</h2>
+          <p>
+            {goalCount} {goalCount === 1 ? "goal" : "goals"} · {habitCount}{" "}
+            {habitCount === 1 ? "habit" : "habits"}
+            {importedCount ? ` · ${importedCount} dated Notion ${importedCount === 1 ? "entry" : "entries"}` : ""}
           </p>
-        ) : null}
+          <StartDate flow={flow} />
+          <p className="ob-help">You can add photos, colors, an intention and a milestone after saving.</p>
+          <button className="ob-text-button ob-underlined" disabled={!!flow.busy}
+            onClick={() => flow.setDraft((d) => { d.step = "photos"; })}>
+            Edit photos & colors
+          </button>
+          <button className="ob-text-button ob-underlined" disabled={!!flow.busy}
+            onClick={() => flow.setDraft((d) => { d.step = "month"; })}>
+            Edit first month & time zone
+          </button>
+        </div>
+        <DailyPreview flow={flow} planner={planner} />
       </section>
     </>
   );

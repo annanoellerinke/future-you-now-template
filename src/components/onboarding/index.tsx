@@ -12,25 +12,15 @@ import { MonthStep, SaveStep } from "./launch";
 import type { Step } from "./shared";
 import "./onboarding.css";
 
-const stepNumber: Record<Step, number> = {
-  welcome: 1,
-  path: 2,
-  assets: 2,
-  day: 2,
-  goals: 2,
-  habits: 2,
-  review: 3,
-  photos: 4,
-  month: 5,
-  save: 6,
-};
 export function Onboarding({
   planner,
   onFinish,
+  onExit,
   onSettings,
 }: {
   planner: Planner;
-  onFinish: (month: string) => void;
+  onFinish: (date: string) => void;
+  onExit: () => void;
   onSettings: () => void;
 }) {
   const flow = useOnboarding(planner, onFinish);
@@ -57,13 +47,13 @@ export function Onboarding({
       welcome: "welcome",
       path: "welcome",
       assets: "welcome",
-      day: "path",
+      day: "welcome",
       goals: "day",
       habits: "goals",
       review: draft.path === "mini" ? "habits" : "assets",
-      photos: "review",
+      photos: "save",
       month: "photos",
-      save: "month",
+      save: "review",
     };
     go(previous[draft.step]);
   };
@@ -85,7 +75,7 @@ export function Onboarding({
       day: "goals",
       goals: "habits",
       habits: "review",
-      review: "photos",
+      review: "save",
       photos: "month",
       month: "save",
     };
@@ -97,7 +87,7 @@ export function Onboarding({
     day: "choose your goals",
     goals: "choose realistic habits",
     habits: "review your plan",
-    review: "your photos & colors",
+    review: "preview your first day and choose where to save",
     photos: "choose your first month",
     month: "choose how to save and track",
   };
@@ -134,23 +124,16 @@ export function Onboarding({
   return (
     <section className="ob-shell" aria-label="Set up your calendar">
       <header className="ob-masthead">
-        <div>
-          <p className="ob-brand">
-            Future <em>You</em> Now
-          </p>
-          <p className="ob-byline">by Anna Noelle Rinke</p>
-        </div>
-        <p className="ob-step">Step {stepNumber[draft.step]} of 6</p>
+        <p className="ob-brand">
+          Future <em>You</em> Now
+        </p>
+        {planner.state.profile.onboarded ? <button type="button" className="ob-text-button ob-underlined" disabled={!!flow.busy} onClick={onExit}>Back to Today</button> : !planner.user && planner.cloudConfigured ? (
+          <SignInButton planner={planner} label="Sign in" disabled={!!flow.busy} />
+        ) : null}
       </header>
-      {!planner.user && planner.cloudConfigured ? (
-        <aside className="returning-calendar" aria-label="Open an existing calendar">
-          <p><strong>Already have a calendar?</strong> Sign in with the same account to open your saved habits and photos.</p>
-          <SignInButton planner={planner} label="Sign in with GitHub" disabled={!!flow.busy} />
-        </aside>
-      ) : null}
       <div className={`ob-page ob-step-${draft.step}`} ref={page}>
         {draft.step === "welcome" ? (
-          <WelcomeStep flow={flow} />
+          <WelcomeStep flow={flow} planner={planner} onSettings={onSettings} />
         ) : draft.step === "path" ? (
           <PathStep flow={flow} />
         ) : draft.step === "assets" ? (
@@ -180,7 +163,7 @@ export function Onboarding({
             </ul>
           </div>
         ) : null}
-        {flow.error ? (
+        {flow.error && draft.step !== "welcome" ? (
           <p className="ob-error ob-page-error" role="alert" tabIndex={-1}>
             {flow.error}
           </p>

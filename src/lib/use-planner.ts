@@ -746,6 +746,21 @@ export function usePlanner() {
     isCurrent,
     report,
   ]);
+  // Retry the current snapshot without replaying the tap, adding an undo step, or bypassing revision checks.
+  const retrySave = useCallback(async () => {
+    const ctx = context();
+    if (!readyRef.current || conflictRef.current || guestPlanCandidate.current) return;
+    try {
+      setNotice("");
+      setSaveStatus("Saving on this device…");
+      const g = generation.current;
+      await persist(current.current, ctx, g);
+      check(ctx);
+      if (g === generation.current) setSaveStatus(ctx.account && !dirty.current ? "Saved privately in the cloud" : localStatus());
+      if (ctx.account) await syncRef.current();
+    } catch (error) { report(error,ctx); }
+  }, [check,context,localStatus,persist,report]);
+
   const undo = useCallback(() => {
     const ctx = context();
     if (!readyRef.current) return;
@@ -1343,6 +1358,8 @@ export function usePlanner() {
     state,
     update,
     saveStatus,
+    retrySave,
+    saveFailed: /Not saved|needs attention|backup failed/.test(saveStatus),
     notice,
     clearNotice: () => setNotice(""),
     undo,

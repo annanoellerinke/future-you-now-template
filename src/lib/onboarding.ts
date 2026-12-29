@@ -1,11 +1,19 @@
 import type { Goal, Habit, Photo, PlannerState } from './types.ts';
-import { localDate, parseDate, uid } from './domain.ts';
+import { firstPlannedDate, isFlexibleWeeklyOccurrence, localDate, occurrencesForDate, parseDate, photoIdsForDate, uid, weeklyProgressForDate } from './domain.ts';
 import { notionTrackerId } from './notion-tracker.ts';
 import { isDraftNotionImport, prepareNotionDraftMerge, selectedNotionOccurrences, type DraftNotionImport } from './onboarding-notion.ts';
 
 export type OnboardingStep = 'welcome' | 'path' | 'assets' | 'day' | 'goals' | 'habits' | 'review' | 'photos' | 'month' | 'save';
 export type Palette = { accent: string; red: string; ink: string; paper: string };
-export const defaultPalette: Palette = { accent: '#10399B', red: '#9E2423', ink: '#3E2A1E', paper: '#F5EDDF' };
+const originalPalette: Palette = { accent: '#10399B', red: '#9E2423', ink: '#3E2A1E', paper: '#F5EDDF' };
+export const defaultPalette: Palette = { accent: '#191815', ink: '#191815', red: '#BC392C', paper: '#F7F4ED' };
+/** Display the new defaults without rewriting stored palettes or overriding a single custom swatch. */
+export function displayPalette(saved?: Palette): Palette {
+  const original = !saved || (Object.keys(originalPalette) as (keyof Palette)[]).every(
+    key => saved[key].toUpperCase() === originalPalette[key],
+  );
+  return original ? { ...defaultPalette } : { ...saved };
+}
 export interface DraftHabit extends Omit<Habit, 'frequency' | 'startDate'> {
   frequency: Habit['frequency'] | '';
   startDate?: string;
@@ -22,6 +30,8 @@ export interface OnboardingDraft {
   photos: Photo[];
   documents: Array<{ id: string; name: string; text: string }>;
   warnings: string[];
+  intakeTab?: 'text' | 'notion' | 'pinterest';
+  pendingNotes?: string;
   references: { notion: string; pinterest: string };
   /** Read-only Notion results stay in the draft until the user confirms the plan. */
   notionImport?: DraftNotionImport;
@@ -79,7 +89,10 @@ export function validateDraftStep(d: OnboardingDraft, step: OnboardingStep): str
   const errors: string[] = [];
   if (step === 'day' && !d.day.trim()) errors.push('Describe a little of your ordinary day to continue. A few sentences are enough.');
   if (step === 'goals' || step === 'review' || step === 'save') {
-    if (!d.goals.some(g => g.title.trim()) && !selectedNotionOccurrences(d).length) errors.push('Add at least one goal to begin.');
+    if (!d.goals.some(g => g.title.trim()) && !selectedNotionOccurrences(d).length) {
+      if (step === 'goals') errors.push('Add at least one goal to begin.');
+      else if (!d.habits.some(h => h.enabled)) errors.push('Add a habit or a goal to begin.');
+    }
     if (d.goals.filter(g => g.title.trim()).length > 100) errors.push('Keep up to 100 goals in this plan.');
   }
   if (['habits', 'review', 'save'].includes(step)) {
@@ -94,6 +107,8 @@ export function validateDraftStep(d: OnboardingDraft, step: OnboardingStep): str
       if (h.weekdays.some(n => !Number.isInteger(n) || n < 0 || n > 6)) errors.push(`Choose valid weekdays for “${h.title}”.`);
     }
   }
+  if (['assets', 'review', 'save'].includes(step) && d.pendingNotes?.trim())
+    errors.push('Open Paste text and add your notes or clear them to continue.');
   if (step === 'assets' || step === 'photos' || step === 'save') {
     if (!safeReference(d.references.notion, 'notion')) errors.push('Use the copied https Notion tracker link, including its page or database ID.');
     if (!safeReference(d.references.pinterest, 'pinterest')) errors.push('Use an https Pinterest or pin.it link.');
@@ -113,6 +128,51 @@ export function validateDraftStep(d: OnboardingDraft, step: OnboardingStep): str
     }
   }
   return [...new Set(errors)];
+}
+
+function scheduledHabits(d: OnboardingDraft): Habit[] {
+  return d.habits.filter(h => h.enabled && h.title.trim() && h.frequency).map(({ enabled: _enabled, ...h }) => ({
+    ...h, title: h.title.trim(), frequency: h.frequency as Habit['frequency'], startDate: d.startDate,
+    monthDay: h.frequency !== 'monthly' && (!Number.isInteger(h.monthDay) || h.monthDay < 1 || h.monthDay > 31) ? 1 : h.monthDay,
+  }));
+}
+
+export function firstDraftDate(d: OnboardingDraft) {
+  const dates = scheduledHabits(d).map(h => firstPlannedDate(h));
+  for (const row of selectedNotionOccurrences(d)) if (row.date >= d.startDate) dates.push(row.date);
+  return dates.filter((date): date is string => !!date).sort()[0];
+}
+
+export function openingDate(d: OnboardingDraft, today = localDate(new Date(), d.timezone)) {
+  return d.startDate > today ? firstDraftDate(d) || d.startDate : today;
+}
+
+/** Use the calendar's own scheduling and photo selection without writing the draft
+ * or fingerprinting every full-size image on every change to the preview. */
+export function onboardingPreview(state: PlannerState, d: OnboardingDraft, today?: string) {
+  const date = openingDate(d, today);
+  parseDate(date);
+  const previous = state.onboardingBatches?.[d.id];
+  function project<T extends { id: string }>(saved: T[], proposed: T[], owned: string[] = []) {
+    const ids = new Set(owned);
+    const result = new Map(saved.filter(row => !ids.has(row.id)).map(row => [row.id, row]));
+    for (const item of proposed) if (!result.has(item.id)) result.set(item.id, item);
+    return [...result.values()];
+  }
+  const preview = {
+    ...state,
+    profile: { ...state.profile, photoCount: d.photoCount },
+    habits: project(state.habits, scheduledHabits(d), previous?.habitIds),
+    photos: project(state.photos, d.photos, previous?.photoIds),
+    occurrences: prepareNotionDraftMerge(state, d, d.goals.filter(g => g.title.trim())).occurrences,
+  };
+  const photos = new Map(preview.photos.map(photo => [photo.id, photo]));
+  return {
+    date,
+    habits: occurrencesForDate(preview, date).filter(row => !isFlexibleWeeklyOccurrence(row)),
+    flexible: weeklyProgressForDate(preview, date),
+    photos: photoIdsForDate(preview, date).map(id => photos.get(id)!),
+  };
 }
 
 // A draft may be retried after its device save succeeded but its cloud save failed.
@@ -200,10 +260,7 @@ export function applyOnboardingDraft(state: PlannerState, d: OnboardingDraft): v
     ...(previous?.notionOccurrenceIds || []),
     ...Object.keys(notionMerge.occurrences).filter(id => !Object.hasOwn(state.occurrences, id)),
   ])];
-  const wantedHabits: Habit[] = d.habits.filter(h => h.enabled && h.title.trim()).map(({ enabled: _enabled, ...h }) => ({
-    ...h, title: h.title.trim(), frequency: h.frequency as Habit['frequency'], startDate: d.startDate,
-    monthDay: h.frequency !== 'monthly' && (!Number.isInteger(h.monthDay) || h.monthDay < 1 || h.monthDay > 31) ? 1 : h.monthDay,
-  }));
+  const wantedHabits = scheduledHabits(d);
   const photoSources = Object.fromEntries(d.photos.map(p => [p.id, fingerprint(p.src)]));
   const wantedPhotos = d.photos.map(photo => {
     const current = state.photos.find(p => p.id === photo.id);
@@ -324,6 +381,8 @@ export function isOnboardingDraft(value: unknown): value is OnboardingDraft {
       Array.isArray(d.documents) && d.documents.length <= 200 && d.documents.every(doc => record(doc) && identifier(doc.id) && text(doc.name, 1000) && text(doc.text, 500_000)) && unique(d.documents) &&
       Array.isArray(d.warnings) && d.warnings.length <= 2000 && d.warnings.every(w => text(w)) &&
       record(d.references) && text(d.references.notion, 2000) && text(d.references.pinterest, 2000) &&
+      optional(d.intakeTab, v => v === 'text' || v === 'notion' || v === 'pinterest') &&
+      optional(d.pendingNotes, v => text(v, 500_000)) &&
       optional(d.notionImport, isDraftNotionImport) &&
       optional(d.notionImportSkipped, v => typeof v === 'boolean') &&
       !!palette && Object.keys(palette).length === 4 && ['accent', 'red', 'ink', 'paper'].every(key => text(palette[key], 7) && hex.test(palette[key] as string)) &&

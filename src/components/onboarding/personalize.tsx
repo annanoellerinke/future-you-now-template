@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Photo } from "@/lib/types";
-import { defaultPalette, paletteErrors } from "@/lib/onboarding";
+import { defaultPalette, onboardingPreview, paletteErrors } from "@/lib/onboarding";
 import { parseDate } from "@/lib/domain";
 import {
   DraftPhoto,
@@ -305,44 +305,51 @@ export function DailyPreview({
   planner: Planner;
 }) {
   const draft = flow.draft;
-  let date: Date | null = null;
+  if (!draft.startDate) return <p className="ob-help">Choose a start date for your preview.</p>;
+  let preview: ReturnType<typeof onboardingPreview>;
   try {
-    date = parseDate(draft.startDate);
-  } catch {}
-  const valid = !!date;
-  const habits = draft.habits
-    .filter((h) => h.enabled && h.title.trim())
-    .slice(0, 3);
-  const photos = draft.photos.slice(0, draft.photoCount);
+    preview = onboardingPreview(planner.state, draft);
+  } catch (error) {
+    return <p className="ob-error" role="alert">
+      {error instanceof Error ? error.message : "Check the plan to preview your first day."}
+    </p>;
+  }
+  const { habits, flexible, photos } = preview;
+  const date = parseDate(preview.date);
   return (
     <div className="ob-daily-preview" style={paletteStyle(draft.palette)}>
-      <p className="ob-preview-year">{valid ? date!.getFullYear() : ""}</p>
+      <p className="ob-preview-year">{date.toLocaleDateString("en-US", { weekday: "long" })}</p>
       <h4>
-        {valid
-          ? date!.toLocaleDateString("en-US", {
-              weekday: "long",
-              month: "long",
-              day: "numeric",
-            })
-          : "Your daily page"}
+        {date.toLocaleDateString("en-US", { month: "long", day: "numeric" })}
+        <small> {date.getFullYear()}</small>
       </h4>
       <div className="ob-daily-preview-content">
         <div>
-          <h5>Daily habits</h5>
-          {habits.length ? (
-            habits.map((h) => (
-              <div className="ob-preview-habit" key={h.id}>
-                <span className="ob-preview-checkbox" aria-hidden="true" />
-                <div>
-                  {h.title}
-                  {h.cue ? <small>{h.cue}</small> : null}
-                </div>
+          {habits.length > 0 && <h5>On the calendar</h5>}
+          {habits.map((h) => (
+            <div className="ob-preview-habit" key={h.id}>
+              <span className="ob-preview-checkbox" data-status={h.status} aria-hidden="true">
+                {h.status === "done" ? "✓" : h.status === "small" ? "•" : ""}
+              </span>
+              <div>
+                {h.title}
+                {h.cue ? <small>{h.cue}</small> : null}
+                {h.status !== "todo" && <small>{h.status === "done" ? "Done" : "Smaller goal"}</small>}
               </div>
-            ))
-          ) : (
-            <p className="ob-help">Your chosen habits will appear here.</p>
-          )}
+            </div>
+          ))}
+          {flexible.length > 0 && <h5>This week</h5>}
+          {flexible.map(({ habit, target, done }) => (
+            <div className="ob-preview-habit" key={habit.id}>
+              <div>
+                {habit.title}
+                <small>{done} of {target} {target === 1 ? "day" : "days"} · Choose your days</small>
+              </div>
+            </div>
+          ))}
+          {!habits.length && !flexible.length && <p className="ob-help">Nothing scheduled for this day.</p>}
           <h5 className="ob-preview-notes">Notes for today</h5>
+          <span className="ob-preview-writing-line" />
           <span className="ob-preview-writing-line" />
         </div>
         {photos.length ? (
@@ -425,7 +432,7 @@ export function PhotosStep({
               Pinterest board link
               <input
                 type="url"
-                placeholder="https://…"
+                placeholder="https://www.pinterest.com/you/board/"
                 value={flow.draft.references.pinterest}
                 onChange={(e) =>
                   flow.setDraft((d) => {
@@ -517,7 +524,7 @@ export function PhotosStep({
           </p>
           <div className="ob-swatches">
             {[
-              { name: "Blue", color: "#10399B" },
+              { name: "Ink", color: defaultPalette.accent },
               { name: "Burgundy", color: "#9E2423" },
               { name: "Forest", color: "#355B45" },
             ].map((preset) => (
@@ -584,7 +591,7 @@ export function PhotosStep({
                   })
                 }
               >
-                Restore the original colors
+                Restore default colors
               </button>
             </div>
           </details>
